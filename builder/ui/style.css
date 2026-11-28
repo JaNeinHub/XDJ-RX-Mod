@@ -104,7 +104,9 @@ button.small { padding: 5px 12px; font-size: 14px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 6px; }
 .sum { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .sum .yes { color: var(--ok); font-weight: 600; }
-.sum .no { color: var(--bad); font-weight: 600; }
+.sum .no, p.no { color: var(--bad); font-weight: 600; }
+details.licence { margin-top: 12px; font-size: 0.85em; color: var(--muted, inherit); }
+details.licence pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.95em; margin: 8px 0 0; }
 .stick { margin: 0 0 14px; }
 .stick > h3 em { font-style: normal; text-decoration: underline; }
 details.emergency { background: var(--warn-bg); border-color: var(--warn-line); margin-bottom: 16px; }

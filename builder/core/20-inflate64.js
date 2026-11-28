@@ -115,10 +115,11 @@ XRM.inflate = (function () {
 					const len = input[ip] | input[ip + 1] << 8, nlen = input[ip + 2] | input[ip + 3] << 8;
 					ip += 4;
 					if ((len ^ 0xffff) !== nlen) throw new Error('inflate: stored block length check');
-					const avail = Math.min(len, input.length - ip);
-					grow(len);
-					out.set(input.subarray(ip, ip + avail), op);
-					op += avail; ip += avail;
+					const avail = Math.min(len, input.length - ip), take = Math.min(avail, maxOut - op);
+					grow(take);
+					out.set(input.subarray(ip, ip + take), op);
+					op += take; ip += take;
+					if (op >= maxOut) break;	// the limit: never more output than asked for
 					if (avail < len) throw new EndOfInput();
 					continue;
 				}
@@ -159,6 +160,7 @@ XRM.inflate = (function () {
 				for (;;) {
 					let sym = decode(lit);
 					if (sym < 256) {
+						if (op >= maxOut) break;
 						if (op >= out.length) grow(1);
 						out[op++] = sym;
 						continue;
@@ -171,6 +173,7 @@ XRM.inflate = (function () {
 					if (ds >= (deflate64 ? 32 : 30)) throw new Error('inflate: bad distance code');
 					const d = DIST_BASE[ds] + bits(DIST_EXTRA[ds]);
 					if (d > op) throw new Error('inflate: distance too far back');
+					if (len > maxOut - op) len = maxOut - op;
 					grow(len);
 					let from = op - d;
 					while (len--) out[op++] = out[from++];

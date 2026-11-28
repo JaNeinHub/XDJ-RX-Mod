@@ -91,7 +91,8 @@
 		</div>
 		<div class="card result" data-out="r1">
 			<h3>Restore R1</h3>
-			<p>Pioneer's original app back. The normal way to undo the mod. Keep it with your gear.</p>
+			<p>Pioneer's original app back. The normal way to undo the mod. It writes over whatever app is there, so it
+			also repairs an app that is damaged or unknown. Keep it with your gear.</p>
 			<div class="actions"></div>
 			<p class="sum"></p>
 		</div>
@@ -101,14 +102,19 @@
 		<p>Pioneer's complete official firmware 2.21, unchanged except for its version number. Use it only if R1 doesn't
 		help. The XDJ-RX refuses to install the version it already has, so R2 calls itself a higher version, and
 		afterwards your XDJ-RX reports that number for good. A later R2 then needs a higher number again.</p>
+		<p>Unlike the install and R1, R2 is a full firmware update: Pioneer's updater rewrites the whole system, not
+		only the app area. Treat it like any official firmware update: mains power you trust, and never switch off
+		until it says it's finished.</p>
 		<p class="r2row"><label for="r2rel">Version number</label>
 		<input id="r2rel" value="2.22" inputmode="decimal" size="5" maxlength="4" pattern="2\.\d\d">
 		<button id="r2go" class="small">Rebuild R2</button>
 		<span class="hint">2.22 for a unit that shows 2.21. One above what your XDJ-RX shows.</span></p>
+		<p id="r2stale" class="no" hidden></p>
 		<div class="actions"></div>
 		<p class="sum"></p>
 	</details>
 	<p><button id="zip" class="primary">Download everything as one zip (with instructions)</button></p>
+	<p id="zip-note" class="no" hidden></p>
 	<p class="hint">These files contain Pioneer's firmware, so please don't pass them on. Point people to this page
 	instead.</p>
 </section>
@@ -138,13 +144,16 @@
 		package. The key stays in this tab's memory and is never shown or saved.</li>
 		<li>It adds the mod (one library and one changed start line) to Pioneer's app archive. The result is checked
 		against the archive that was tested on real hardware, byte for byte, so it can't build anything else.</li>
-		<li>It builds the files the XDJ-RX's own update mode reads. Only the app area of the XDJ-RX is ever written:
-		never the boot loader, the system or the update mode itself.</li>
+		<li>It builds the files the XDJ-RX's own update mode reads. The install and R1 write only the app area of the
+		XDJ-RX: never the boot loader, the system or the update mode itself. R2 is Pioneer's full firmware update and
+		rewrites the system too, as any official update does.</li>
+		<li>A file that differs from the published build is not offered for saving.</li>
 	</ul>
-	<p class="hint">{{SOURCE}} Licence: GPL-3.0. Uses pako 2.1.0 (MIT). Pioneer DJ, XDJ-RX and rekordbox are
+	<p class="hint">{{SOURCE}} Licence: GPL-3.0. Uses pako 2.1.0 (MIT and Zlib licence, below). Pioneer DJ, XDJ-RX and rekordbox are
 	trademarks of their owners and are named here only to describe compatibility.</p>
+	<details class="licence"><summary>pako licence (MIT and Zlib)</summary><pre>{{PAKO_LICENSE}}</pre></details>
 </section>
-<footer>{{NAME}} · builder {{BUILD_ID}}</footer>
+<footer>{{NAME}} · builder page {{PAGE_VERSION}} · {{BUILD_ID}}</footer>
 </main>
 <script>{{SCRIPT}}</script>
 </body>

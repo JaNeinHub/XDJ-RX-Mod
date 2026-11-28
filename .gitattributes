@@ -1,0 +1,6 @@
+# LF everywhere, also in a Windows checkout: the updater script goes into the update files as it is, and the
+# XDJ-RX can't run a script with CR line ends (#3)
+* text=auto eol=lf
+device/update text eol=lf
+*.so binary
+*.png binary

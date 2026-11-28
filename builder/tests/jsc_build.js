@@ -34,6 +34,7 @@ writeFile(out + '/log.txt', H.ascii(state.log.join('\n') + '\n'));
 print('md5 install ' + H.md5(state.out.install));
 print('md5 r1 ' + H.md5(state.out.r1));
 print('md5 r2 ' + H.md5(state.out.r2));
+print('match_default ' + JSON.stringify(state.match));	// install, R1 and the default R2 (2.22)
 B.rebuildR2(state, '2.23');
 print('md5 r2_2.23 ' + H.md5(state.out.r2));
 print('match ' + JSON.stringify(state.match));
@@ -53,6 +54,39 @@ const bad = new Uint8Array(a.upd); bad[1000000] ^= 1;
 expectFail('damaged firmware', () => B.firmware('fw-upd', bad));
 expectFail('R2 release not higher', () => B.rebuildR2(state, '2.21'));
 expectFail('R2 release malformed', () => B.rebuildR2(state, '3'));
+// a file that differs from the published build is never exported (#2); a custom R2 without a published MD5 is
+const differs = Object.assign({}, state, { match: Object.assign({}, state.match, { install: false }) });
+expectFail('zip with a file that differs from the published build', () => B.zipAll(differs));
+print('exportable differing install: ' + B.exportable(differs, 'install'));
+B.rebuildR2(state, '2.30');
+print('custom R2 2.30: match ' + state.match.r2 + ', exportable ' + B.exportable(state, 'r2') +
+	', zip ' + (B.zipAll(state).length > 0));
+// a crafted firmware zip that unpacks to more than Pioneer's update is refused before it is unpacked (#14)
+function zipOf(name, method, data) {
+	const n = H.ascii(name), z = new Uint8Array(30 + n.length + data.length), dv = new DataView(z.buffer);
+	dv.setUint32(0, 0x04034b50, true); dv.setUint16(4, 20, true); dv.setUint16(8, method, true);
+	dv.setUint32(18, data.length, true); dv.setUint32(22, B.PIONEER.upd.size, true); dv.setUint16(26, n.length, true);
+	z.set(n, 30); z.set(data, 30 + n.length);
+	return z;
+}
+const bomb = pako.deflateRaw(new Uint8Array(B.PIONEER.upd.size + (16 << 20)));
+expectFail('firmware zip unpacking to more than the update (' + bomb.length + ' bytes packed)',
+	() => B.firmware('fw-zip', zipOf(B.PIONEER.fwZip.inner, 8, bomb)));
+// a valid tar whose first member is 160 MB: only the 128 MB ceiling stops it
+const tarImg = new Uint8Array((160 << 20) + 1024), th = tarImg.subarray(0, 512);
+th.set(H.ascii('big.bin'), 0); th.set(H.ascii('0000644\0'), 100); th.set(H.ascii('0000000\0'), 108);
+th.set(H.ascii('0000000\0'), 116); th.set(H.ascii(((160 << 20) + 512).toString(8).padStart(11, '0') + '\0'), 124);
+th.set(H.ascii('00000000000\0'), 136); th[156] = 0x30; th.set(H.ascii('ustar\x0000'), 257);
+th.fill(0x20, 148, 156);
+let sum = 0; for (const b of th) sum += b;
+th.set(H.ascii(sum.toString(8).padStart(6, '0') + '\0 '), 148);
+const tarBomb = pako.gzip(tarImg);
+expectFail('GPL part unpacking to more than 128 MB without the key (' + tarBomb.length + ' bytes packed)', () => {
+	try { B.key('gpl-raw', tarBomb); } catch (e) {
+		if (!/more than 128 MB/.test(e.message)) throw new Error('stopped by something else: ' + e.message + ' (REFUSAL MISSING)');
+		throw e;
+	}
+});
 print('identify junk: ' + B.identify('x.zip', 1234, new Uint8Array(256)));
 // the Freescale BSP part .00 (same list on Pioneer's page; same 200 MiB when unzipped), if its head is at hand
 const bspHead = arguments[7];
@@ -61,3 +95,4 @@ if (bspHead) {
 	print('identify bsp zip: ' + B.identify('28A88412.zip', 209715394, h.subarray(0, B.HEAD_BYTES)));
 	print('identify bsp unzipped: ' + B.identify('L3.0.35_4.1.0_130816_source.tar.gz.00', 209715200, h.subarray(e.start, e.start + B.HEAD_BYTES)));
 }
+print('jsc_build done');

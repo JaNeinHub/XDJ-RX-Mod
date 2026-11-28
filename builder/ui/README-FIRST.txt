@@ -34,8 +34,10 @@ BEFORE YOU START
              stick), right-click its disk > Convert to MBR Disk, then right-click the empty space > New
              Simple Volume > FAT32. (Windows makes FAT32 volumes only up to 32 GB; on a bigger stick a
              32 GB volume is fine.)
-- Don't switch the XDJ-RX off while it's writing. A power cut during any firmware update is the one
-  real risk; even then the update mode itself stays intact, so R1 or R2 still work afterwards.
+- Don't switch the XDJ-RX off while it's writing. A power cut during an update is the one real risk.
+  The install and R1 write only the app area, so even then the update mode stays intact and R1 or R2
+  still work afterwards. R2 is a full firmware update and rewrites the system too, like any official
+  update: run it only on power you trust.
 
 
 INSTALL
@@ -75,7 +77,8 @@ WHAT THE MOD ADDS (all in UTILITY)
 - WAVEFORM SCROLL: ORIGINAL / SMOOTH.
 - BEAT JUMP A, BEAT JUMP B: 1, 2, 4, 8, 16, 32 BEATS. Press SHIFT + AUTO BEAT LOOP to switch the pads to
   beat jump (back A, forward A, back B, forward B); AUTO BEAT LOOP flashes while it's on. Needs tracks
-  with a beat grid (analysed in rekordbox). Inside an active loop, a jump stays inside the loop.
+  with a beat grid and colour waveform data (analysed and exported by rekordbox); a track that stays
+  blue has no beat jump. Inside an active loop, a jump stays inside the loop.
 - JOG LIGHT: TOUCH / ON AIR. ON AIR lights the jog ring while the channel's fader and the crossfader
   are open (no touch feedback then).
 All settings survive switching off.
@@ -84,14 +87,17 @@ All settings survive switching off.
 GETTING BACK TO PIONEER'S SOFTWARE
 ----------------------------------
 Normal way: R1. Same steps as INSTALL with restore-R1/XDJRX.UPD. The screen ends with "Original Pioneer
-app restored." Only the app area is rewritten, exactly as Pioneer shipped it. The mod's settings file
-stays in the XDJ-RX's settings area: Pioneer's software ignores it, and if you install the mod again,
-your mod settings are back.
+app restored." Only the app area is rewritten, exactly as Pioneer shipped it. R1 writes over whatever
+app is on the unit (any version, damaged or unknown), so it also repairs a broken app. The mod's
+settings file stays in the XDJ-RX's settings area: Pioneer's software ignores it, and if you install
+the mod again, your mod settings are back.
 
 Last resort: R2 (emergency-R2/XDJRX.UPD). This is Pioneer's complete official firmware 2.21, unchanged
 except that it calls itself version {r2}, because the XDJ-RX refuses to install the same version again.
-It rewrites everything the official way. Afterwards your XDJ-RX reports {r2} for good, and a later R2 must
-have a higher number (the builder page has a field for that). Use it only if R1 doesn't help.
+It rewrites the whole system the official way, so the same care applies as for any official firmware
+update: never switch off before it says it's finished. Afterwards your XDJ-RX reports {r2} for good,
+and a later R2 must have a higher number (the builder page has a field for that). Use it only if R1
+doesn't help.
 Pioneer's own XDJRX.UPD is refused on a 2.21 unit ("already updated") and writes nothing.
 
 

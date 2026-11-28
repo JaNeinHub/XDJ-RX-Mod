@@ -15,6 +15,7 @@
 		ok('library md5', XRM.hash.md5(data) === XRM.assets.release.lib.md5);
 		const z = pako.deflateRaw(data, { level: 9 });
 		ok('inflate', XRM.hash.md5(XRM.inflate.inflateRaw(z, {}).data) === XRM.assets.release.lib.md5);
+		ok('inflate limit', XRM.inflate.inflateRaw(z, { maxOut: 1000 }).data.length === 1000);
 		const keys = XRM.aes.expandKey(k), sec = new Uint8Array(4096).map((_, i) => i * 7);
 		ok('sectors', hex(XRM.aes.decryptSectors(keys, XRM.aes.encryptSectors(keys, sec, 9), 9)) === hex(sec));
 		const iso = XRM.iso.build([{ path: 'update', data: XRM.hash.ascii('#!/bin/sh\n'), mode: 0o100555 }],
@@ -30,10 +31,17 @@
 		document.body.dataset.selftest = results.join('; ');
 		document.title = results.some((r) => r.startsWith('FAIL')) ? 'SELFTEST FAIL' : 'SELFTEST OK';
 	};
+	// #17: only a refusal by the page's own policy counts, not any failed request (e.g. offline)
+	let violation = null;
+	document.addEventListener('securitypolicyviolation', (e) => {
+		if (/^connect-src/.test(e.effectiveDirective || e.violatedDirective || '')) violation = e.blockedURI || 'yes';
+	});
+	const judge = (how) => setTimeout(() => done(violation ? 'ok network blocked by CSP (connect-src)'
+		: 'FAIL network request ' + how + ' without a CSP connect-src violation'), 500);
 	try {
 		fetch('https://example.com/xdjrx-csp-probe').then(() => done('FAIL network request went through'),
-			() => done('ok network blocked'));
+			() => judge('failed'));
 	} catch (e) {
-		done('ok network blocked (' + e.name + ')');
+		judge('threw ' + e.name);
 	}
 })();

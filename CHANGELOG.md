@@ -1,5 +1,22 @@
 # Changelog
 
+## Builder page 1.0.1 (2026-11-21)
+
+Fixes from the review in issues #2 to #19. Only the builder page, the docs and the tests change: the mod is still
+XDJRX-MOD 1.0, and the install, R1 and R2 files are byte for byte the same as with page 1.0.
+
+- A file that differs from the published build is no longer offered for saving, and the zip is refused (#2).
+- R2: the card shows the version that was built. While the version field says something else, R2 and the zip can't
+  be saved until you press Rebuild R2 (#12).
+- Clearer safety notes: the installer and R1 write only the app area, R2 is a full firmware update. R1 accepts any
+  app on the unit (#13). Beat jump needs tracks that show in colour (#8).
+- Unpacking has hard size limits, so a crafted file can't use up the browser's memory (#14).
+- `.gitattributes` keeps LF line ends; `build.py` reads and writes UTF-8 with LF and refuses an updater script with
+  CR line ends (#3).
+- Tests: R2 2.22 and 2.23 both checked, `pipefail` and completion markers, the CSP check needs a real
+  `connect-src` violation (#15, #16, #17).
+- pako's licence text is in the page (#19).
+
 ## XDJRX-MOD 1.0 (2026-11-13)
 
 First public release. For the XDJ-RX (first model) on Pioneer's firmware 2.21.

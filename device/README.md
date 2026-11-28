@@ -14,10 +14,13 @@ Pioneer's update mode (the initramfs) decrypts `XDJRX.UPD`, mounts the ISO image
 - **`images/target.conf` says what to write and over what.** It holds:
   - `TITLE`, shown in the log;
   - `SIZE` and `MD5` of the archive to write;
-  - `ACCEPT`: the archives that may be replaced (`size:md5` pairs, Pioneer's 2.21 app and known mod builds).
-  The same script serves the installer and the restore file (R1).
-- **It checks everything before writing.** It checks the partition table, the new archive's MD5, and the MD5 of
-  what is on the device now. If anything is unexpected, it shows an error screen (E1 to E4) and writes nothing. If
+  - `ACCEPT`: the archives that may be replaced (`size:md5` pairs, Pioneer's 2.21 app and known mod builds), or
+    `any`.
+  The same script serves the installer and the restore file (R1). The installer accepts only Pioneer's 2.21 app and
+  known mod builds; R1 has `ACCEPT=any`, so it writes Pioneer's app over whatever is there, including a damaged or
+  unknown app (the partition table and the new archive are still checked first).
+- **It checks everything before writing.** It checks the partition table, the new archive's MD5, and (unless
+  `ACCEPT=any`) the MD5 of what is on the device now. If anything is unexpected, it shows an error screen (E1 to E4) and writes nothing. If
   the target archive is already there, it says so and writes nothing.
 - **It verifies the write.** It erases, writes with `nandwrite -p` and checks the MD5 of what it reads back, as
   Pioneer's own updater does. It makes up to three attempts.

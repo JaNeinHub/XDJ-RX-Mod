@@ -25,7 +25,8 @@ All settings are in **UTILITY** and are kept when you switch off.
 - **SPLIT** is Pioneer's built-in split cue, always on: cue left, master right.
 - **SPLIT STEREO** works like an Allen & Heath Xone:PX5. With nothing cued you hear the master in stereo; when a
   channel is cued, cue is left and master is right.
-- **Colour waveforms** and **beat jump** need tracks analysed and exported by rekordbox. Other tracks stay blue.
+- **Colour waveforms** and **beat jump** need tracks analysed and exported by rekordbox. Other tracks stay blue,
+  and beat jump works only on tracks that show in colour (it uses the beat grid found with the colour data).
 
 The full description of each setting is in `README-FIRST.txt`, which the builder puts next to your files.
 
@@ -62,17 +63,22 @@ Don't switch off while it's writing.
 
 ## Safety and undoing it
 
-- **The installer only writes the app area.** The XDJ-RX's update mode, kernels and system stay untouched, so you
-  can always run another update afterwards.
+- **The installer and R1 only write the app area.** The XDJ-RX's update mode, kernels and system stay untouched,
+  so you can always run another update afterwards. (R2 is different, see below.)
 - **It checks before writing.** It refuses anything other than Pioneer's 2.21 app or a known mod build, and then
   writes nothing.
 - **Safe start.** If a start hangs, or you switch off within the first minute, the next start runs without the mod.
   The one after that is modded again.
-- **Undo (R1).** `restore-R1/XDJRX.UPD` writes Pioneer's original app back, exactly as shipped. The mod's small
+- **Undo (R1).** `restore-R1/XDJRX.UPD` writes Pioneer's original app back, exactly as shipped. It accepts any app
+  on the unit (any version, damaged or unknown), so it also repairs a broken app. The mod's small
   settings file stays in the XDJ-RX's settings area; Pioneer's software ignores it, and a later install picks your
   settings up again.
 - **Last resort (R2).** `emergency-R2/XDJRX.UPD` is Pioneer's complete official firmware 2.21. Its only change is a
-  higher version number, because the XDJ-RX refuses to reinstall the same version.
+  higher version number, because the XDJ-RX refuses to reinstall the same version. Unlike the installer and R1, it
+  is a full firmware update that rewrites the system, so a power cut during R2 carries the same risk as during any
+  official update. Use it only if R1 doesn't help.
+- **The builder refuses to save a file that differs from the published build.** An R2 with a version number that
+  has no published checksum is marked "unverified".
 
 Don't share the built files. They contain Pioneer's firmware. Point people to this page instead.
 

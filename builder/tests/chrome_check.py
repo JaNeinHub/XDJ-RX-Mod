@@ -6,7 +6,7 @@
 1. The real page: loads without console errors, the page's Content-Security-Policy is active (meta tag present
    in the DOM Chrome produced).
 2. The test build (same page + tests/browser_selftest.js): the core works in the browser, and a fetch() to the
-   internet is blocked by the CSP.
+   internet is blocked by the CSP (a securitypolicyviolation event for connect-src, not just a failed request).
 """
 import os
 import re
@@ -58,6 +58,9 @@ def main():
 		for item in res.split('; '):
 			print('  %s browser %s' % ('ok  ' if item.startswith('ok') else 'FAIL', item))
 			failed += not item.startswith('ok')
+		if 'ok network blocked by CSP' not in res:
+			print('  FAIL browser: no CSP refusal of the probe request reported')
+			failed += 1
 		csp = 'Refused to connect' in log or 'Content Security Policy' in log
 		print('  %s Chrome reports the CSP refusal of the probe request' % ('ok  ' if csp else 'note'))
 	print('\nchrome: %s' % ('all passed' if not failed else '%d failed' % failed))

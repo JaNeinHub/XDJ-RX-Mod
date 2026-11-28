@@ -94,6 +94,25 @@
 		const card = document.querySelector('[data-out="' + key + '"]');
 		const actions = card.querySelector('.actions');
 		actions.textContent = '';
+		const sum = card.querySelector('.sum');
+		sum.textContent = (key === 'r2' ? 'Version ' + state.r2Release + ' · ' : '') + 'MD5 ' + XRM.hash.md5(state.out[key]) +
+			' · ' + state.out[key].length.toLocaleString('en') + ' bytes ';
+		const m = state.match[key];
+		const span = document.createElement('span');
+		span.className = m ? 'yes' : 'no';
+		span.textContent = m ? '· same as the published build ✓'
+			: m === false ? '· differs from the published build'
+			: '· no published checksum for this version (unverified)';
+		sum.appendChild(span);
+		if (!B.exportable(state, key)) {
+			// #2: a file that differs from the tested one is never offered
+			const p = document.createElement('p');
+			p.className = 'no';
+			p.textContent = 'Not offered: this file differs from the published one, so it is not the tested build. ' +
+				'Please open an issue (without attaching files).';
+			actions.appendChild(p);
+			return;
+		}
 		const dl = document.createElement('button');
 		dl.className = 'small';
 		dl.textContent = 'Download XDJRX.UPD';
@@ -109,15 +128,20 @@
 			});
 			actions.appendChild(sv);
 		}
-		const sum = card.querySelector('.sum');
-		sum.textContent = 'MD5 ' + XRM.hash.md5(state.out[key]) + ' · ' + state.out[key].length.toLocaleString('en') + ' bytes ';
-		const m = state.match[key];
-		if (m !== null) {
-			const span = document.createElement('span');
-			span.className = m ? 'yes' : 'no';
-			span.textContent = m ? '· same as the published build ✓' : '· differs from the published build';
-			sum.appendChild(span);
-		}
+	}
+
+	// #12: while the version field differs from the R2 that was built, R2 and the zip can't be saved
+	function refresh() {
+		if (!state) return;
+		const stale = $('r2rel').value.trim() !== state.r2Release;
+		document.querySelectorAll('[data-out="r2"] .actions button').forEach((b) => { b.disabled = stale; });
+		$('r2stale').hidden = !stale;
+		$('r2stale').textContent = 'The R2 below is version ' + state.r2Release + '. Press Rebuild R2 to make the one in the field.';
+		const blocked = ['install', 'r1', 'r2'].filter((k) => !B.exportable(state, k));
+		$('zip').disabled = stale || blocked.length > 0;
+		$('zip-note').hidden = !$('zip').disabled;
+		$('zip-note').textContent = blocked.length ? 'The zip is not offered: a file differs from the published build.'
+			: 'The zip is not offered until R2 is rebuilt for the version in the field.';
 	}
 
 	async function build() {
@@ -147,6 +171,7 @@
 		}
 		state = list[0].state;
 		for (const k of ['install', 'r1', 'r2']) showResult(k);
+		refresh();
 		$('results').hidden = false;
 		$('build').disabled = false;
 		$('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -171,7 +196,9 @@
 			} catch (e) {
 				alert(e.message);
 			}
+			refresh();
 		});
+		$('r2rel').addEventListener('input', refresh);
 	}
 
 	wire();

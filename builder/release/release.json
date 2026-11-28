@@ -1,5 +1,6 @@
 {
   "name": "XDJRX-MOD 1.0",
+  "pageVersion": "1.0.1",
   "title": "stock rbp 2.21 + libxdjmod (EVENT 3c)",
   "libName": "libxdjmod.so, EVENT 3c",
   "testedAs": "the EVENT 3c archive",

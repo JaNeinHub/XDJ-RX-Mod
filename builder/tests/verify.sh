@@ -6,7 +6,7 @@
 # 3. inflate: all zlib block types; the whole Deflate64 part against unzip (if you give the zip)
 # 4. the page in headless Chrome, if installed (loads without errors, self-test, CSP blocks a network request)
 # Outputs go to builder/build/verify/. They contain Pioneer's firmware: keep them to yourself.
-set -eu
+set -euo pipefail
 [ $# -eq 2 ] || { sed -n 2,3p "$0"; exit 2; }
 abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 FW=$(abs "$1")
@@ -24,9 +24,12 @@ python3 -I "$B/build.py" "$OUT"
 echo "== 2. the core on your Pioneer files"
 "$JSC" "$B/tests/jsc_build.js" -- "$B" "$OUT/assets.js" "$V" "$FW" "$GPL" | tee "$V/jsc.txt"
 if grep -q "REFUSAL MISSING" "$V/jsc.txt"; then echo "FAIL: a wrong input was not refused"; exit 1; fi
-grep -q 'match {"install":true,"r1":true,"r2":true}' "$V/jsc.txt" ||
-	{ echo "FAIL: the outputs differ from expected.json"; exit 1; }
-echo "ok: install, R1 and R2 match the published MD5s (expected.json)"
+grep -q "^jsc_build done$" "$V/jsc.txt" || { echo "FAIL: the core test did not finish"; exit 1; }
+grep -q 'match_default {"install":true,"r1":true,"r2":true}' "$V/jsc.txt" ||
+	{ echo "FAIL: the outputs (R2 2.22) differ from expected.json"; exit 1; }
+grep -q '^match {"install":true,"r1":true,"r2":true}' "$V/jsc.txt" ||
+	{ echo "FAIL: R2 2.23 differs from expected.json"; exit 1; }
+echo "ok: install, R1 and R2 (2.22 and 2.23) match the published MD5s (expected.json)"
 
 echo "== 3. inflate"
 I="$V/inflate"
@@ -56,7 +59,9 @@ else
 	"$JSC" "$B/tests/jsc_inflate.js" -- "$B" "$I" | tee "$V/inflate.txt"
 	echo "(the GPL part was given unzipped: Deflate64 check skipped)"
 fi
-grep -q " 0 failed" "$V/inflate.txt" || { echo "FAIL: inflate"; exit 1; }
+grep -q "^jsc_inflate done$" "$V/inflate.txt" || { echo "FAIL: the inflate test did not finish"; exit 1; }
+grep -q "streams: [0-9]* ok, 0 failed" "$V/inflate.txt" || { echo "FAIL: inflate"; exit 1; }
+grep -q "exact limits: [0-9]* ok, 0 failed" "$V/inflate.txt" || { echo "FAIL: inflate output limit"; exit 1; }
 rm -rf "$I"
 
 echo "== 4. the page in Chrome"

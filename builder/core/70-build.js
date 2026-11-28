@@ -26,6 +26,9 @@ XRM.build = (function () {
 		release: '2.21\n',
 	};
 	const GPL_READ = 24 << 20, GPL_GZ_NEED = 16 << 20, HEAD_BYTES = 65536;	// the key is in the first ~11 MB of the .tar.gz
+	// Ceilings while unpacking (#14): Pioneer's files need ~13 MB of tar up to the key member and 3.6 MB of
+	// initramfs; anything that unpacks to far more is refused before it can use up the tab's memory.
+	const KEY_TAR_MAX = 128 << 20, INITRAMFS_MAX = 32 << 20;
 	const BOOT_LEN = 0x300000;	// what the RX's init reads of the app partition
 
 	// head: the file's first bytes (HEAD_BYTES). Both .00 parts on Pioneer's page (pioneer_xdj_rx and the
@@ -64,12 +67,31 @@ XRM.build = (function () {
 
 	const fail = (msg) => { throw new Error(msg); };
 
+	// Inflate in pieces with a ceiling (cap bytes of output at most); opts as for pako.Inflate.
+	function inflateCapped(bytes, opts, cap, what) {
+		const inf = new pako.Inflate(opts);
+		let buf = new Uint8Array(Math.min(cap, Math.max(bytes.length * 4, 1 << 20))), len = 0;
+		inf.onData = (c) => {
+			if (len + c.length > cap) fail(what + ': unpacks to more than the expected file');
+			if (len + c.length > buf.length) {
+				const n = new Uint8Array(Math.min(cap, Math.max(buf.length * 2, len + c.length)));
+				n.set(buf.subarray(0, len));
+				buf = n;
+			}
+			buf.set(c, len);
+			len += c.length;
+		};
+		inf.push(bytes, true);
+		if (inf.err) fail(what + ': unpacking failed (' + inf.msg + ')');
+		return buf.subarray(0, len);
+	}
+
 	function firmware(kind, bytes) {
 		let upd = bytes;
 		if (kind === 'fw-zip') {
 			const e = XRM.zip.entry(bytes);
 			if (e.name !== PIONEER.fwZip.inner || e.method !== 8) fail('XDJ-RX_v221.zip: unexpected content');
-			upd = pako.inflateRaw(bytes.subarray(e.start, e.start + e.csize));
+			upd = inflateCapped(bytes.subarray(e.start, e.start + e.csize), { raw: true }, PIONEER.upd.size, 'XDJ-RX_v221.zip');
 		}
 		if (upd.length !== PIONEER.upd.size || XRM.hash.sha256(upd) !== PIONEER.upd.sha256)
 			fail('This is not Pioneer\'s official XDJ-RX 2.21 update (checksum differs).');
@@ -85,10 +107,11 @@ XRM.build = (function () {
 		}
 		// gunzip piece by piece until the initramfs member is complete
 		const inf = new pako.Inflate();
-		let buf = new Uint8Array(64 << 20), len = 0, found = null;
+		let buf = new Uint8Array(16 << 20), len = 0, found = null;
 		inf.onData = (chunk) => {
+			if (len + chunk.length > KEY_TAR_MAX) fail('GPL part: unpacks to more than 128 MB without the key. Is this XDJ-RX version 1.50, part .00?');
 			if (len + chunk.length > buf.length) {
-				const n = new Uint8Array(Math.max(buf.length * 2, len + chunk.length));
+				const n = new Uint8Array(Math.min(KEY_TAR_MAX, Math.max(buf.length * 2, len + chunk.length)));
 				n.set(buf.subarray(0, len));
 				buf = n;
 			}
@@ -104,7 +127,7 @@ XRM.build = (function () {
 			else if (r.end) break;
 		}
 		if (!found) fail('GPL part: the key wasn\'t found where expected. Is this XDJ-RX version 1.50, part .00?');
-		const keyFile = XRM.tar.file(pako.ungzip(found), PIONEER.keyFile);
+		const keyFile = XRM.tar.file(inflateCapped(found, {}, INITRAMFS_MAX, 'GPL part (initramfs)'), PIONEER.keyFile);
 		if (XRM.hash.sha256(keyFile) !== PIONEER.keySha256) fail('GPL part: the key file differs from the expected one.');
 		return keyFile;
 	}
@@ -246,7 +269,15 @@ XRM.build = (function () {
 			.replace(/\{md5_r2\}/g, XRM.hash.md5(state.out.r2)).replace(/\r?\n/g, '\r\n'));
 	}
 
+	// #2: an output whose published MD5 differs is not offered (false); one without a published MD5 (a custom R2
+	// version) is, marked unverified on the page (null).
+	function exportable(state, key) {
+		return state.match[key] !== false;
+	}
+
 	function zipAll(state) {
+		for (const k of ['install', 'r1', 'r2'])
+			if (!exportable(state, k)) fail(k + ' differs from the published build: not exported');
 		return XRM.zip.store([
 			{ name: 'README-FIRST.txt', data: readme(state) },
 			{ name: 'install/XDJRX.UPD', data: state.out.install },
@@ -256,5 +287,5 @@ XRM.build = (function () {
 		]);
 	}
 
-	return { PIONEER, GPL_READ, HEAD_BYTES, identify, firmware, key, steps, run, rebuildR2, readme, zipAll };
+	return { PIONEER, GPL_READ, HEAD_BYTES, identify, firmware, key, steps, run, rebuildR2, readme, exportable, zipAll };
 })();
