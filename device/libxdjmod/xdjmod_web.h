@@ -21,10 +21,12 @@ struct hist_entry {
 	uint8_t deck;		/* 1 or 2 */
 	uint16_t bpm100;
 	char name[128];
+	char path[256];		/* device path at record time; M3U8 export strips the /media/usbN/<part>/ prefix */
 };
 
 struct deck_live_info {
 	char name[128];
+	char path[256];
 	uint32_t track_key;
 	uint32_t pos_ms;
 	uint16_t bpm100;
@@ -92,6 +94,57 @@ static size_t hist_format_txt_locked(char *out, size_t cap, unsigned limit)
 			o += (size_t)snprintf(out + o, cap - o, "%03u | %02u:%02u | DECK %u | --- BPM | %s\n",
 					      i + 1, mm, ss, (unsigned)e->deck, e->name);
 	}
+	return o;
+}
+
+/* /media/usb1/sda1/Contents/Artist/Track.mp3 -> Contents/Artist/Track.mp3 (for an .m3u8 at the stick root).
+ * Anything else is copied as it is, so the export still works when the mount layout changes. */
+static void hist_rel_path(const char *full, char *out, size_t cap)
+{
+	const char *p, *slash;
+	size_t n;
+	if (!cap) return;
+	out[0] = '\0';
+	if (!full || !full[0]) return;
+	if (strncmp(full, "/media/usb", 10) == 0) {
+		p = strchr(full + 10, '/');	/* end of "usbN" */
+		if (p) {
+			slash = strchr(p + 1, '/');	/* end of the partition name */
+			if (slash) p = slash + 1;
+			else p = p + 1;
+		} else {
+			p = full;
+		}
+	} else {
+		p = full;
+	}
+	n = strlen(p);
+	if (n >= cap) n = cap - 1;
+	memcpy(out, p, n);
+	out[n] = '\0';
+}
+
+/* M3U8 for the played tracks. Paths are relative to the USB stick root, so the file works when saved
+ * next to the stick's PIONEER folder (the Web Console cannot know the host's drive letter). Entries
+ * recorded before this build (or loaded from the console history file) have no path and are skipped. */
+static size_t hist_format_m3u8_locked(char *out, size_t cap, unsigned limit)
+{
+	size_t o = 0;
+	unsigned take = hist_count < limit ? hist_count : limit;
+	unsigned start = (hist_head + HIST_MAX - take) % HIST_MAX;
+	unsigned i, wrote = 0;
+	o += (size_t)snprintf(out + o, cap - o, "#EXTM3U\n# XDJRX-MOD play history (paths relative to the USB root)\n");
+	for (i = 0; i < take && o + 300 < cap; i++) {
+		const struct hist_entry *e = &hist_ring[(start + i) % HIST_MAX];
+		char rel[256];
+		if (!e->path[0]) continue;
+		hist_rel_path(e->path, rel, sizeof rel);
+		if (!rel[0]) continue;
+		o += (size_t)snprintf(out + o, cap - o, "#EXTINF:-1,DECK %u - %s\n%s\n",
+				      (unsigned)e->deck, e->name, rel);
+		wrote++;
+	}
+	if (!wrote) o += (size_t)snprintf(out + o, cap - o, "# no playable paths in this session\n");
 	return o;
 }
 
@@ -233,7 +286,7 @@ static void hist_load_console(void)
 	free(buf);
 }
 
-static void hist_record(int deck, const char *name, uint16_t bpm100)
+static void hist_record(int deck, const char *name, uint16_t bpm100, const char *path)
 {
 	if (!name || !name[0]) return;
 	pthread_mutex_lock(&hist_lock);
@@ -251,6 +304,7 @@ static void hist_record(int deck, const char *name, uint16_t bpm100)
 		e->deck = (uint8_t)deck;
 		e->bpm100 = bpm100;
 		snprintf(e->name, sizeof e->name, "%s", name);
+		snprintf(e->path, sizeof e->path, "%s", path ? path : "");
 		hist_head = (hist_head + 1) % HIST_MAX;
 		if (hist_count < HIST_MAX) hist_count++;
 	}
@@ -278,6 +332,7 @@ static void hist_tick(uint64_t t_us)
 		struct wave_track *wt;
 		uint32_t pos = 0;
 		char name[128] = "";
+		char path[256] = "";
 		uint32_t key = 0;
 		uint16_t bpm100 = 0;
 		uint8_t ncue = 0;
@@ -289,6 +344,7 @@ static void hist_tick(uint64_t t_us)
 			bpm100 = wt->bpm100;
 			ncue = wt->ncue;
 			hist_clean_name(wt->path, name, sizeof name);
+			snprintf(path, sizeof path, "%s", wt->path[0] ? wt->path : "");
 		}
 		__atomic_sub_fetch(&wave_env.inflight, 1, __ATOMIC_RELEASE);
 
@@ -299,11 +355,13 @@ static void hist_tick(uint64_t t_us)
 			memset(&deck_live[d], 0, sizeof deck_live[d]);
 			deck_live[d].track_key = key;
 			snprintf(deck_live[d].name, sizeof deck_live[d].name, "%s", name);
+			snprintf(deck_live[d].path, sizeof deck_live[d].path, "%s", path);
 			deck_live[d].bpm100 = bpm100;
 			deck_live[d].ncue = ncue;
 			deck_live[d].last_pos_ms = pos;
 		} else {
 			if (!deck_live[d].name[0] && name[0]) snprintf(deck_live[d].name, sizeof deck_live[d].name, "%s", name);
+			if (!deck_live[d].path[0] && path[0]) snprintf(deck_live[d].path, sizeof deck_live[d].path, "%s", path);
 			if (bpm100) deck_live[d].bpm100 = bpm100;
 			deck_live[d].ncue = ncue;
 		}
@@ -318,14 +376,15 @@ static void hist_tick(uint64_t t_us)
 		{
 			int should_log = (!deck_live[d].logged && deck_live[d].name[0] &&
 					  (deck_live[d].play_ms >= 20000u || deck_live[d].onair_ms >= 10000u));
-			char lname[128];
+			char lname[128], lpath[256];
 			uint16_t lbpm = deck_live[d].bpm100;
 			if (should_log) {
 				deck_live[d].logged = 1;
 				snprintf(lname, sizeof lname, "%s", deck_live[d].name);
+				snprintf(lpath, sizeof lpath, "%s", deck_live[d].path);
 			}
 			pthread_mutex_unlock(&hist_lock);
-			if (should_log) hist_record(d + 1, lname, lbpm);
+			if (should_log) hist_record(d + 1, lname, lbpm, lpath);
 		}
 	}
 
@@ -420,6 +479,7 @@ static const char WEB_HTML[] =
 "</select></label>"
 "<a class='btn pri' href='/api/history.txt'>Download .TXT</a>"
 "<a class='btn' href='/api/history.csv'>Download .CSV</a>"
+"<a class='btn' href='/api/history.m3u8'>Download .M3U8</a>"
 "<a class='btn' href='/api/nowplaying.txt' target='_blank'>OBS Now Playing</a>"
 "<button onclick='clrHist()'>Clear</button><span class='st' id='msg'></span></div>"
 "<div style='max-height:360px;overflow:auto'><table><thead><tr><th>#</th><th>Time</th><th>Deck</th><th>BPM</th><th>Track</th></tr></thead><tbody id='htb'></tbody></table></div></div>"
@@ -562,6 +622,18 @@ static void web_handle_client(int cfd)
 		pthread_mutex_unlock(&hist_lock);
 		web_send_resp(cfd, "200 OK", "text/csv; charset=utf-8",
 			      "Content-Disposition: attachment; filename=\"xdjrx-playlist.csv\"\r\n", buf, len);
+		free(buf);
+		return;
+	}
+	if (strcmp(method, "GET") == 0 && strcmp(path, "/api/history.m3u8") == 0) {
+		unsigned limit = hist_effective_limit();
+		char *buf = (char *)malloc(120 * 1024);
+		if (!buf) return;
+		pthread_mutex_lock(&hist_lock);
+		size_t len = hist_format_m3u8_locked(buf, 120 * 1024, limit);
+		pthread_mutex_unlock(&hist_lock);
+		web_send_resp(cfd, "200 OK", "audio/x-mpegurl; charset=utf-8",
+			      "Content-Disposition: attachment; filename=\"xdjrx-playlist.m3u8\"\r\n", buf, len);
 		free(buf);
 		return;
 	}
