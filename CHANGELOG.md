@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- UTILITY: **CLUB LIMITER** (OFF / SAFE). A 25 Hz subsonic/DC high-pass and a soft sample-peak
+  limiter on the master output, applied in the existing ALSA write hook. It protects a club system
+  from overload after heavy EQ/gain boosts; it is a safety net, not an oversampled true-peak limiter.
+  Enabling or disabling fades over one audio period.
+- Host test for the limiter DSP: `device/libxdjmod/test_club_dsp.sh`.
+
 ## Builder page 1.0.1 (2026-11-21)
 
 Fixes from the review in issues #2 to #19. Only the builder page, the docs and the tests change: the mod is still

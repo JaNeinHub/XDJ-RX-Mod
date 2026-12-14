@@ -148,6 +148,7 @@ struct pcm_slot {
 	uint64_t win_start, last_entry;
 	int role;			/* pcm_role(): 1 master, 2 booth, 0 other (set at open) */
 	float mono_g;			/* current mono amount, 0..1 */
+	struct club_dsp club;		/* CLUB LIMITER state (master only) */
 	/* published once per second */
 	uint32_t seq;
 	struct pcm_acc snap;
@@ -157,6 +158,7 @@ static struct pcm_slot pcm[MAX_PCM];
 static volatile uint32_t master_periods;		/* master writes, for the safe-start health check */
 #define MONO_MAX_FRAMES 1024		/* rbp writes 64-frame periods */
 static int32_t mono_buf[MAX_PCM][2 * MONO_MAX_FRAMES];
+static int32_t club_buf[MAX_PCM][2 * MONO_MAX_FRAMES];
 
 /* Set from XDJMOD_FRAMES (raw device frames in the log); nothing in this build reads it. */
 static int log_frames;
@@ -1793,6 +1795,9 @@ static const uint16_t *const plhist_vals[HIST_LIMIT_MODES] = { V_H10, V_H50, V_H
 static const uint16_t L_WEBCON[] = u"WEB CONSOLE";
 static const uint16_t L_SSH[] = u"SSH SERVER";
 static const uint16_t *const ssh_vals[2] = { V_OFF, V_ON };
+static const uint16_t L_CLIMIT[] = u"CLUB LIMITER";
+static const uint16_t V_SAFE[] = u"SAFE";
+static const uint16_t *const climit_vals[2] = { V_OFF, V_SAFE };
 static const uint16_t L_SSHPASS[] = u"SSH ROOT PIN";
 static const uint16_t V_SP_KEEP[] = u"KEEP CURRENT";
 static const uint16_t V_SP_RAND[] = u"NEW RANDOM PIN";
@@ -2389,6 +2394,21 @@ static int ut_webcon_commit(uint8_t *it)
 	return 1;
 }
 
+static int ut_climit_display(uint8_t *it, uint8_t **out)
+{
+	return ut_show(it, out, L_CLIMIT, climit_vals, 2, __atomic_load_n(&ext_set.club_limiter, __ATOMIC_ACQUIRE));
+}
+
+static int ut_climit_commit(uint8_t *it)
+{
+	int32_t v;
+	if (!ut_commit(it, &v)) return 0;
+	__atomic_store_n(&ext_set.club_limiter, v ? 1 : 0, __ATOMIC_RELEASE);
+	mode_dirty = 1;
+	note("menu: club limiter %s", v ? "safe" : "off");
+	return 1;
+}
+
 static void menu_install(void)
 {
 	uint8_t a[UT_ITEM_LEN], b[UT_ITEM_LEN], c[UT_ITEM_LEN], d[UT_ITEM_LEN], e[UT_ITEM_LEN];
@@ -2399,7 +2419,7 @@ static void menu_install(void)
 	uint8_t xfl[UT_ITEM_LEN], xky[UT_ITEM_LEN], xhc[UT_ITEM_LEN], xeh[UT_ITEM_LEN], xhl[UT_ITEM_LEN];
 	uint8_t xfd[UT_ITEM_LEN], xex[UT_ITEM_LEN], xnt[UT_ITEM_LEN];
 	uint8_t xvd[UT_ITEM_LEN], xen[UT_ITEM_LEN], xrb[UT_ITEM_LEN];
-	uint8_t xpl[UT_ITEM_LEN], xph[UT_ITEM_LEN], xwb[UT_ITEM_LEN];
+	uint8_t xpl[UT_ITEM_LEN], xph[UT_ITEM_LEN], xwb[UT_ITEM_LEN], xcl[UT_ITEM_LEN];
 	struct ut_ins ins[40];
 	uint32_t after_fps = (uint32_t)(uintptr_t)L_FPS;
 	uint32_t after_bj = (uint32_t)(uintptr_t)L_CUE;
@@ -2531,8 +2551,11 @@ static void menu_install(void)
 		(uint32_t)(uintptr_t)ut_ssh_display, (uint32_t)(uintptr_t)ut_ssh_commit);
 	ut_item(sp, (uint32_t)(uintptr_t)L_SSHPASS, (uint32_t)(uintptr_t)sshpass_vals, SSH_PASS_OPTS,
 		(uint32_t)(uintptr_t)ut_sshpass_display, (uint32_t)(uintptr_t)ut_sshpass_commit);
+	ut_item(xcl, (uint32_t)(uintptr_t)L_CLIMIT, (uint32_t)(uintptr_t)climit_vals, 2,
+		(uint32_t)(uintptr_t)ut_climit_display, (uint32_t)(uintptr_t)ut_climit_commit);
 	ins[k++] = (struct ut_ins){ sh, 0, 0 };
 	ins[k++] = (struct ut_ins){ sp, (uint32_t)(uintptr_t)L_SSH, 0 };
+	ins[k++] = (struct ut_ins){ xcl, 0, 0 };
 	n = ut_build(ut_table.items, UT_CAP, (const uint8_t *)(uintptr_t)(UT_TABLE + 4), UT_COUNT, ins, k);
 	if (!n) return;
 	ut_table.count = n;
@@ -2837,6 +2860,7 @@ EXPORT int snd_pcm_open(void **pcmp, const char *name, int stream, int mode)
 		s->stream = stream;
 		s->role = pcm_role(name, stream);
 		s->mono_g = 0;
+		memset(&s->club, 0, sizeof s->club);
 		idx = i;
 		break;
 	}
@@ -2898,6 +2922,8 @@ EXPORT int snd_pcm_hw_params(void *h, void *params)
 			hw.period = (uint32_t)period;
 			hw.buffer = (uint32_t)buffer;
 			s->hw = hw;
+			if (s->role == 1 && rate >= 8000u && fmt == FMT_S24_LE && ch == 2)
+				club_dsp_init(&s->club, rate);
 			boot_note("hw_params pcm%d fmt=%d ch=%u rate=%u period=%lu", (int)(s - pcm), fmt, ch, rate, period);
 		}
 		if ((e = ev_new(EV_PCM_HW, now_us()))) {
@@ -2918,7 +2944,9 @@ EXPORT int snd_pcm_prepare(void *h)
 	r = real_pcm_prepare(h);
 	s = active ? slot_of(h) : NULL;
 	if (s) {
-		struct ev *e = ev_new(EV_PCM_PREPARE, now_us());
+		struct ev *e;
+		club_dsp_reset(&s->club);
+		e = ev_new(EV_PCM_PREPARE, now_us());
 		if (e) {
 			e->a = (uint32_t)(s - pcm);
 			e->c = r;
@@ -2952,13 +2980,25 @@ EXPORT long snd_pcm_writei(void *h, const void *buf, unsigned long frames)
 	if (!s)
 		return real_pcm_writei(h, buf, frames);
 	if (s->role == 1) master_periods++;
-	if (s->role && s->hw.format == FMT_S24_LE && s->hw.channels == 2 && frames <= MONO_MAX_FRAMES && buf) {
+	if (s->role && s->hw.format == FMT_S24_LE && s->hw.channels == 2 && frames && frames <= MONO_MAX_FRAMES && buf) {
 		float want = (s->role == 1 ? master_mono : booth_mono) ? 1.0f : 0.0f;
 		if (want != 0.0f || s->mono_g != 0.0f) {
 			int32_t *m = mono_buf[s - pcm];
 			mono_mix_s24(m, buf, frames, s->mono_g, want);
 			s->mono_g = want;
 			out = m;
+		}
+		/* CLUB LIMITER: master only, after MASTER MONO. Runs while on, and for one more period
+		 * after switching off so the dry/wet ramp finishes without a click. */
+		if (s->role == 1 && s->club.ready) {
+			int on = __atomic_load_n(&ext_set.club_limiter, __ATOMIC_ACQUIRE);
+			if (on || s->club.mix > 0.0f) {
+				int32_t *cb = club_buf[s - pcm];
+				club_process_s24(cb, (const int32_t *)out, frames, &s->club, on ? 1.0f : 0.0f);
+				out = cb;
+			} else if (s->club.env != 0.0f || s->club.gain != 1.0f) {
+				club_dsp_reset(&s->club);	/* keep the next enable click-free */
+			}
 		}
 	}
 	r = real_pcm_writei(h, out, frames);
@@ -3352,8 +3392,9 @@ __attribute__((constructor)) static void xdjmod_init(void)
 		}
 		note("switch: %s (mode file %s, mode %s, split %s, meter %s, mem %d)", sw_on ? "on" : "thread failed",
 		     mode_path, xdj_cue_name(hp_mode), xdj_cue_name(split_pref), meter_pre ? "pre" : "post", mem_fd >= 0);
-		note("patches: meter %d, display %d, scroll %d, menu %d; master mono %d, booth mono %d, %s fps", meter_ok,
-		     gui_ok, pos_ok, menu_ok, master_mono, booth_mono, xdj_fps_name[fps_sel]);
+		note("patches: meter %d, display %d, scroll %d, menu %d; master mono %d, booth mono %d, club limiter %s, %s fps",
+		     meter_ok, gui_ok, pos_ok, menu_ok, master_mono, booth_mono,
+		     ext_set.club_limiter ? "safe" : "off", xdj_fps_name[fps_sel]);
 	}
 	pthread_attr_destroy(&attr);
 	boot_note("constructor done, active=%d switch=%d", active, sw_on);

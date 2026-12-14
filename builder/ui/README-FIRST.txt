@@ -71,6 +71,10 @@ WHAT THE MOD ADDS (all in UTILITY)
   In both split modes the CUE/MASTER knob has no effect.
 - MASTER LEVEL DISPLAY: PRE / POST MASTER LEVEL. PRE shows the mix before the master knob (A&H style).
 - MASTER MONO, BOOTH MONO: NO / YES.
+- CLUB LIMITER: OFF (default) / SAFE. Inserts a 25 Hz subsonic/DC high-pass and a soft sample-peak
+  limiter (about -1 dBFS, 1 ms attack, 150 ms release) on the master output. It protects a club system
+  from overload after heavy EQ/gain boosts; it is not an oversampled true-peak limiter, so leave headroom
+  as usual. Switching it on or off fades over one audio period (no click).
 - DISPLAY REFRESH: 20 FPS (ORIGINAL) / 30 FPS (default) / 60 FPS. Automatically scales UI timers to real
   wall-clock time at 30/60 FPS so animations and blinking keep their original speed.
 - SCREEN SYNC: OFF (default) / 1.5 MS / 3.0 MS / 4.5 MS / 6.0 MS. Aligns framebuffer copies ahead of VSync

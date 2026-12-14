@@ -1024,6 +1024,116 @@ static inline void mono_mix_s24(int32_t *dst, const int32_t *src, unsigned long 
 	}
 }
 
+/* ---- CLUB LIMITER: master safety chain (25 Hz subsonic/DC high-pass + soft peak limiter) ----
+ * Master output only, applied by the library's snd_pcm_writei hook. The high-pass is a 2nd-order
+ * Butterworth at 25 Hz; the limiter holds the sample peak at or below -1 dBFS with a soft knee, a 1 ms
+ * attack and a 150 ms release. It is a sample-peak safety limiter, not an oversampled true-peak one:
+ * inter-sample peaks can still pass it. Real-time safe: arithmetic only, all state in the caller's slot;
+ * the coefficients and the attack/release constants are computed once per PCM, outside the audio path. */
+#define CLUB_HP_HZ	25.0f
+#define CLUB_HP_Q	0.70710678f
+#define CLUB_THRESH	0.89125094f	/* -1 dBFS */
+#define CLUB_KNEE	0.08912509f	/* 10 % of the threshold */
+#define CLUB_ATTACK_S	0.001f
+#define CLUB_RELEASE_S	0.150f
+
+struct club_dsp {
+	float b0, b1, b2, a1, a2;	/* high-pass, a0 normalised to 1 */
+	float x1l, x2l, y1l, y2l;
+	float x1r, x2r, y1r, y2r;
+	float env;			/* peak envelope (linear) */
+	float gain;			/* limiter gain, 0..1 */
+	float mix;			/* 0 = bypass, 1 = full */
+	float att, rel;			/* per-sample attack/release coefficients */
+	uint32_t rate;
+	int ready;
+};
+
+static inline void club_dsp_reset(struct club_dsp *c)
+{
+	c->x1l = c->x2l = c->y1l = c->y2l = 0.0f;
+	c->x1r = c->x2r = c->y1r = c->y2r = 0.0f;
+	c->env = 0.0f;
+	c->gain = 1.0f;
+	c->mix = 0.0f;
+}
+
+static inline void club_dsp_init(struct club_dsp *c, uint32_t rate)
+{
+	double w0, cs, sn, alpha, a0;
+	if (rate < 8000u) rate = 44100u;
+	w0 = 2.0 * 3.14159265358979323846 * (double)CLUB_HP_HZ / (double)rate;
+	cs = cos(w0);
+	sn = sin(w0);
+	alpha = sn / (2.0 * (double)CLUB_HP_Q);
+	a0 = 1.0 + alpha;
+	c->b0 = (float)(((1.0 + cs) / 2.0) / a0);
+	c->b1 = (float)((-(1.0 + cs)) / a0);
+	c->b2 = c->b0;
+	c->a1 = (float)((-2.0 * cs) / a0);
+	c->a2 = (float)(((1.0 - alpha) / a0));
+	c->att = 1.0f - expf(-1.0f / (CLUB_ATTACK_S * (float)rate));
+	c->rel = 1.0f - expf(-1.0f / (CLUB_RELEASE_S * (float)rate));
+	c->rate = rate;
+	c->ready = 1;
+	club_dsp_reset(c);
+}
+
+/* Soft-knee static gain for a peak: 1 below T-K, T/peak above T+K, smoothstep through the knee. */
+static inline float club_gain_for(float peak)
+{
+	const float t = CLUB_THRESH, k = CLUB_KNEE;
+	float x, s, hard;
+	if (peak <= t - k) return 1.0f;
+	hard = t / peak;
+	if (peak >= t + k) return hard;
+	x = (peak - (t - k)) / (2.0f * k);
+	s = x * x * (3.0f - 2.0f * x);
+	return 1.0f + (hard - 1.0f) * s;
+}
+
+static inline int32_t club_to_s24(float x)
+{
+	float v = x * 8388608.0f;
+	if (v > 8388607.0f) v = 8388607.0f;
+	else if (v < -8388608.0f) v = -8388608.0f;
+	return (int32_t)(v >= 0.0f ? v + 0.5f : v - 0.5f);
+}
+
+/* Process one interleaved stereo S24_LE buffer. mix_to ramps the whole chain in or out across the
+ * buffer (0 = dry, 1 = full) so enabling or disabling it never clicks. */
+static inline void club_process_s24(int32_t *dst, const int32_t *src, unsigned long frames,
+				    struct club_dsp *c, float mix_to)
+{
+	const float scale = 1.0f / 8388608.0f;
+	float mix = c->mix, dmix = (mix_to - mix) / (float)frames;
+	unsigned long i;
+	for (i = 0; i < frames; i++) {
+		float l = (float)s24_sext(src[2 * i]) * scale;
+		float r = (float)s24_sext(src[2 * i + 1]) * scale;
+		float yl = c->b0 * l + c->b1 * c->x1l + c->b2 * c->x2l - c->a1 * c->y1l - c->a2 * c->y2l;
+		float yr = c->b0 * r + c->b1 * c->x1r + c->b2 * c->x2r - c->a1 * c->y1r - c->a2 * c->y2r;
+		float peak, target, g, ol, orr, ml, mr;
+		c->x2l = c->x1l; c->x1l = l; c->y2l = c->y1l; c->y1l = yl;
+		c->x2r = c->x1r; c->x1r = r; c->y2r = c->y1r; c->y1r = yr;
+		peak = fabsf(yl) > fabsf(yr) ? fabsf(yl) : fabsf(yr);
+		c->env = peak > c->env ? peak : c->env + (peak - c->env) * c->rel;
+		target = club_gain_for(c->env);
+		c->gain += (target - c->gain) * (target < c->gain ? c->att : c->rel);
+		g = c->gain;
+		ol = yl * g;
+		orr = yr * g;
+		if (ol > 0.999f) ol = 0.999f; else if (ol < -0.999f) ol = -0.999f;
+		if (orr > 0.999f) orr = 0.999f; else if (orr < -0.999f) orr = -0.999f;
+		mix += dmix;
+		ml = l + (ol - l) * mix;
+		mr = r + (orr - r) * mix;
+		dst[2 * i] = s24_like(src[2 * i], club_to_s24(ml));
+		dst[2 * i + 1] = s24_like(src[2 * i + 1], club_to_s24(mr));
+	}
+	c->mix = mix_to;
+}
+
 /* Which output a PCM is: 1 master, 2 booth, 0 anything else (headphones, capture). */
 static inline int pcm_role(const char *name, int stream)
 {
@@ -2605,6 +2715,7 @@ struct ext_settings {
 	int save_playlist;	/* 0 = OFF (default), 1 = ON PENDRIVE, 2 = ON CONSOLE WEBGUI */
 	int hist_limit;		/* 0..4 -> 10, 50, 100 (default), 200, 500 */
 	int web_console;	/* 0 = OFF (default), 1 = ON (LAN HTTP :8080) */
+	int club_limiter;	/* 0 = OFF (default), 1 = SAFE (master subsonic + soft limiter) */
 };
 
 static inline void ext_settings_default(struct ext_settings *st)
@@ -2624,6 +2735,7 @@ static inline void ext_settings_default(struct ext_settings *st)
 	st->save_playlist = SAVE_PL_OFF;
 	st->hist_limit = HIST_LIMIT_DEFAULT;
 	st->web_console = 0;
+	st->club_limiter = 0;
 }
 
 static inline void ext_settings_parse(struct ext_settings *st, const char *txt, size_t n)
@@ -2681,6 +2793,9 @@ static inline void ext_settings_parse(struct ext_settings *st, const char *txt, 
 		} else if (eol - p > 12 && !strncmp(p, "web-console=", 12)) {
 			if (xdj_word(p + 12, eol, "on")) st->web_console = 1;
 			else if (xdj_word(p + 12, eol, "off")) st->web_console = 0;
+		} else if (eol - p > 13 && !strncmp(p, "club-limiter=", 13)) {
+			if (xdj_word(p + 13, eol, "safe")) st->club_limiter = 1;
+			else if (xdj_word(p + 13, eol, "off")) st->club_limiter = 0;
 		}
 		p = eol + 1;
 	}
@@ -2707,6 +2822,7 @@ static inline int ext_settings_format(const struct ext_settings *st, char *out, 
 	if (st->hist_limit >= 0 && st->hist_limit < HIST_LIMIT_MODES && st->hist_limit != HIST_LIMIT_DEFAULT && o < (int)n)
 		o += snprintf(out + o, n - (size_t)o, "playlist-history=%s\n", hist_limit_names[st->hist_limit]);
 	if (st->web_console && o < (int)n) o += snprintf(out + o, n - (size_t)o, "web-console=on\n");
+	if (st->club_limiter && o < (int)n) o += snprintf(out + o, n - (size_t)o, "club-limiter=safe\n");
 	return o;
 }
 

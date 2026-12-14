@@ -77,6 +77,7 @@ code isn't in it, and the comments describe this version.
 
 ```sh
 device/libxdjmod/build.sh            # needs zig 0.16.0 on PATH, or ZIG=/path/to/zig
+device/libxdjmod/test_club_dsp.sh     # host-only DSP test, any C compiler
 ```
 
 It builds `device/libxdjmod/build/libxdjmod.so` and compares it with `builder/release/libxdjmod.so`. With zig

@@ -16,6 +16,7 @@ All settings are in **UTILITY** and are kept when you switch off.
 | CUE MODE | NORMAL / SPLIT / SPLIT STEREO |
 | MASTER LEVEL DISPLAY | PRE / POST MASTER LEVEL |
 | MASTER MONO, BOOTH MONO | NO / YES |
+| CLUB LIMITER | OFF / SAFE (25 Hz subsonic/DC high-pass + soft peak limiter on the master output) |
 | DISPLAY REFRESH | 20 FPS (original) / 30 FPS (default) / 60 FPS (with real-time UI timer scaling) |
 | SCREEN SYNC | OFF (default) / 1.5 / 3.0 / 4.5 / 6.0 MS (reduces waveform tearing at 30/60 FPS) |
 | WAVEFORM COLOR | BLUE (original) / RGB / 3-BAND / DENON STYLE (Denon Prime 4 blue/green/white palette) |

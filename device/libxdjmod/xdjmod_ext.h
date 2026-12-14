@@ -2177,8 +2177,9 @@ static void ext_install_all(void)
 	exfat_ok = access(EXFAT_BIN, X_OK) == 0;
 	ntfs_ok = access(NTFS_BIN, X_OK) == 0;
 	libconv_ok = access(LIBCONV_BIN, X_OK) == 0;
-	boot_note("usbfs: exfat=%d(%s) ntfs=%d(%s) libconv=%d", exfat_ok, ext_set.exfat_usb ? "on" : "off",
-		  ntfs_ok, ext_set.ntfs_usb == 2 ? "rw" : ext_set.ntfs_usb == 1 ? "ro" : "off", libconv_ok);
+	boot_note("usbfs: exfat=%d(%s) ntfs=%d(%s) libconv=%d; club limiter=%s", exfat_ok, ext_set.exfat_usb ? "on" : "off",
+		  ntfs_ok, ext_set.ntfs_usb == 2 ? "rw" : ext_set.ntfs_usb == 1 ? "ro" : "off", libconv_ok,
+		  ext_set.club_limiter ? "safe" : "off");
 }
 
 #endif
