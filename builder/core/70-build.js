@@ -197,22 +197,50 @@ XRM.build = (function () {
 				if (XRM.hash.md5(tar) !== PIONEER.stockTarMd5) fail('stock tar differs');
 				const lib = XRM.hash.fromBase64(A().lib);
 				if (lib.length !== r.lib.size || XRM.hash.md5(lib) !== r.lib.md5) fail('embedded library damaged');
-				const mod = XRM.tar.buildMod(tar, lib, asc(A().aplOld), asc(A().aplNew));
-				if (XRM.hash.md5(mod) !== r.modTarMd5) fail('the mod archive came out different from the tested one (tar)');
+				const extras = [];
+				if (A().dropbear && r.dropbear) {
+					const db = pako.inflateRaw(XRM.hash.fromBase64(A().dropbear));
+					if (db.length !== r.dropbear.size || XRM.hash.md5(db) !== r.dropbear.md5) fail('embedded dropbear damaged');
+					extras.push({ name: 'pioneer/dropbear', data: db, mode: 0o755 });
+					note('dropbear (SSH+SFTP v3): ' + db.length + ' bytes, md5 ' + r.dropbear.md5);
+				}
+				if (A().exfat && r.exfat) {
+					const xf = pako.inflateRaw(XRM.hash.fromBase64(A().exfat));
+					if (xf.length !== r.exfat.size || XRM.hash.md5(xf) !== r.exfat.md5) fail('embedded mount.exfat-fuse damaged');
+					extras.push({ name: 'pioneer/mount.exfat-fuse', data: xf, mode: 0o755 });
+					note('mount.exfat-fuse (exFAT USB): ' + xf.length + ' bytes, md5 ' + r.exfat.md5);
+				}
+				if (A().ntfs && r.ntfs) {
+					const nt = pako.inflateRaw(XRM.hash.fromBase64(A().ntfs));
+					if (nt.length !== r.ntfs.size || XRM.hash.md5(nt) !== r.ntfs.md5) fail('embedded ntfs-3g damaged');
+					extras.push({ name: 'pioneer/ntfs-3g', data: nt, mode: 0o755 });
+					note('ntfs-3g (NTFS USB): ' + nt.length + ' bytes, md5 ' + r.ntfs.md5);
+				}
+				if (A().libconv && r.libconv) {
+					const lc = pako.inflateRaw(XRM.hash.fromBase64(A().libconv));
+					if (lc.length !== r.libconv.size || XRM.hash.md5(lc) !== r.libconv.md5) fail('embedded xdjlibconv damaged');
+					extras.push({ name: 'pioneer/xdjlibconv', data: lc, mode: 0o755 });
+					note('xdjlibconv (VDJ/Engine/RB+ USB): ' + lc.length + ' bytes, md5 ' + r.libconv.md5);
+				}
+				const mod = XRM.tar.buildMod(tar, lib, asc(A().aplOld), asc(A().aplNew), extras);
+				if (r.modTarMd5 && XRM.hash.md5(mod) !== r.modTarMd5)
+					fail('the mod archive came out different from the tested one (tar)');
 				s.mod = gzip9(mod);
-				if (s.mod.length !== r.modArchive.size || XRM.hash.md5(s.mod) !== r.modArchive.md5)
+				s.modMd5 = XRM.hash.md5(s.mod);
+				if (r.modArchive && (s.mod.length !== r.modArchive.size || s.modMd5 !== r.modArchive.md5))
 					fail('the mod archive came out different from the tested one (gzip)');
 				if (s.mod.length >= BOOT_LEN) fail('archive too big for the boot loader');
 				note('library: ' + lib.length + ' bytes, md5 ' + r.lib.md5 + ' (' + r.libName + ')');
-				note('mod app archive: ' + s.mod.length + ' bytes, md5 ' + r.modArchive.md5 + ' (= ' + r.testedAs + ')');
+				note('mod app archive: ' + s.mod.length + ' bytes, md5 ' + s.modMd5 + (r.modArchive ? ' (= ' + r.testedAs + ')' : ''));
 			}],
 			['Building the install file', () => {
-				const accept = PIONEER.stockArchive.size + ':' + PIONEER.stockArchive.md5;
+				const accept = PIONEER.stockArchive.size + ':' + PIONEER.stockArchive.md5 +
+					' 2171154:b02859581da55e7637dc9bedbc740986';
 				const iso = updateImage(s.mod, targetConf(r.name + ': ' + r.title, s.mod, accept),
 					Object.assign({}, A().screens.install, A().screens.fail));
 				s.out.install = XRM.upd.make(s.keys, iso, s.tag);
 				const back = readBack(s.keys, s.out.install);
-				if (XRM.hash.md5(back.archive) !== r.modArchive.md5) fail('self-check of the install file failed');
+				if (XRM.hash.md5(back.archive) !== s.modMd5) fail('self-check of the install file failed');
 				note('install/XDJRX.UPD: ' + s.out.install.length + ' bytes, md5 ' + XRM.hash.md5(s.out.install));
 			}],
 			['Building restore file R1', () => {

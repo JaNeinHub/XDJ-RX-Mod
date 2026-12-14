@@ -282,10 +282,10 @@ static inline uint32_t hp_mode_word(int mode, uint8_t cue_leds)
  *     jog-light=on-air, beatjump-a=…, beatjump-b=…   (oa_settings_parse, bj_settings_parse)
  * Read for compatibility with earlier mod versions, without effect here: next=measure (a one-shot test mode) and
  * sync=… (SCREEN SYNC is fixed at 4.5 ms). The earliest files hold just "split" (= SPLIT STEREO) or "normal". */
-/* Screen frame rates offered in the menu, index = setting. Index 0 = Pioneer's 20 fps. The screen never
- * gets above 30 (each frame costs ~17 ms of drawing, then waits for the next 60 Hz refresh). */
-#define GUI_RATES 2
-static const char *const xdj_fps_name[GUI_RATES] = { "20", "30" };
+/* Screen frame rates offered in the menu, index = setting. Index 0 = Pioneer's 20 fps, 1 = 30 fps, 2 = 60 fps.
+ * UI timers (0x1655b0) are scaled by real elapsed time whenever period < 50 ms so animations/blinks stay real-time. */
+#define GUI_RATES 3
+static const char *const xdj_fps_name[GUI_RATES] = { "20", "30", "60" };
 /* SCREEN SYNC (see sync_next): Pioneer's refresh wait, at the refresh, or that many ms before it. The library always
  * uses 4.5 (SYNC_GIG); the others are only names for the settings file. */
 #define SYNC_MODES 6
@@ -294,14 +294,17 @@ static const char *const xdj_sync_name[SYNC_MODES] = { "pioneer", "refresh", "1.
 struct xdj_settings {
 	int mode, split, meter_pre, master_mono, booth_mono, fps;
 	int measure_next;	/* next=measure from an earlier version's file; the library ignores it */
-	int wave;		/* WAVE_BLUE / WAVE_RGB / WAVE_3BAND */
+	int wave;		/* WAVE_BLUE / WAVE_RGB / WAVE_3BAND / WAVE_DENON */
+	int wave_bright;	/* 0 = NORMAL (default), 1 = DIM (~56% club night mode) */
 	int scroll;		/* 0 Pioneer's position, 1 SMOOTH (the position at draw time) */
-	int sync;		/* sync=… from an earlier version's file; the library ignores it */
+	int sync;		/* SCREEN SYNC: 0 = OFF (default), 2..5 = 1.5 / 3.0 / 4.5 / 6.0 ms */
 };
 #define WAVE_BLUE 0
 #define WAVE_RGB 1
 #define WAVE_3BAND 2
-static const char *const xdj_wave_name[3] = { "blue", "rgb", "3band" };
+#define WAVE_DENON 3
+#define WAVE_MODES 4
+static const char *const xdj_wave_name[WAVE_MODES] = { "blue", "rgb", "3band", "denon" };
 
 static inline void xdj_settings_default(struct xdj_settings *st)
 {
@@ -310,11 +313,12 @@ static inline void xdj_settings_default(struct xdj_settings *st)
 	st->meter_pre = 1;
 	st->master_mono = 0;
 	st->booth_mono = 0;
-	st->fps = 0;
+	st->fps = 1;		/* 30 FPS default */
 	st->measure_next = 0;
 	st->wave = WAVE_BLUE;
+	st->wave_bright = 0;	/* NORMAL default */
 	st->scroll = 0;
-	st->sync = 0;
+	st->sync = 0;		/* SCREEN SYNC default OFF */
 }
 
 static inline int xdj_word(const char *p, const char *end, const char *w)
@@ -363,7 +367,7 @@ static inline void xdj_settings_parse(struct xdj_settings *st, const char *txt, 
 			int k;
 			for (k = 0; k < GUI_RATES; k++)
 				if (xdj_word(p + 4, eol, xdj_fps_name[k])) st->fps = k;
-			if (xdj_word(p + 4, eol, "40") || xdj_word(p + 4, eol, "60")) st->fps = 1;	/* 40/60 from older files */
+			if (xdj_word(p + 4, eol, "40")) st->fps = 1;	/* 40 from older files */
 		} else if (eol - p > 5 && !strncmp(p, "next=", 5)) {
 			st->measure_next = xdj_word(p + 5, eol, "measure");
 		} else if (eol - p > 11 && !strncmp(p, "booth-mono=", 11)) {
@@ -371,8 +375,11 @@ static inline void xdj_settings_parse(struct xdj_settings *st, const char *txt, 
 			if (xdj_word(p + 11, eol, "no")) st->booth_mono = 0;
 		} else if (eol - p > 9 && !strncmp(p, "waveform=", 9)) {
 			int k;
-			for (k = 0; k < 3; k++)
+			for (k = 0; k < WAVE_MODES; k++)
 				if (xdj_word(p + 9, eol, xdj_wave_name[k])) st->wave = k;
+		} else if (eol - p > 12 && !strncmp(p, "wave-bright=", 12)) {
+			if (xdj_word(p + 12, eol, "dim")) st->wave_bright = 1;
+			if (xdj_word(p + 12, eol, "normal")) st->wave_bright = 0;
 		} else if (eol - p > 7 && !strncmp(p, "scroll=", 7)) {
 			if (xdj_word(p + 7, eol, "smooth")) st->scroll = 1;
 			if (xdj_word(p + 7, eol, "original")) st->scroll = 0;
@@ -393,12 +400,15 @@ static inline const char *xdj_cue_name(int mode)
 static inline int xdj_settings_format(const struct xdj_settings *st, char *out, size_t n)
 {
 	int sy = st->sync > 0 && st->sync < SYNC_MODES;
-	return snprintf(out, n, "mode=%s\nsplit=%s\nmeter=%s\nmaster-mono=%s\nbooth-mono=%s\nfps=%s\n%s%s%s%s%s%s%s%s",
+	return snprintf(out, n, "mode=%s\nsplit=%s\nmeter=%s\nmaster-mono=%s\nbooth-mono=%s\nfps=%s\n%s%s%s%s%s%s%s%s%s",
 			xdj_cue_name(st->mode), xdj_cue_name(st->split), st->meter_pre ? "pre" : "post",
 			st->master_mono ? "yes" : "no", st->booth_mono ? "yes" : "no",
 			xdj_fps_name[st->fps >= 0 && st->fps < GUI_RATES ? st->fps : 0],
-			st->wave > 0 && st->wave < 3 ? "waveform=" : "", st->wave > 0 && st->wave < 3 ? xdj_wave_name[st->wave] : "",
-			st->wave > 0 && st->wave < 3 ? "\n" : "", st->scroll ? "scroll=smooth\n" : "",
+			st->wave > 0 && st->wave < WAVE_MODES ? "waveform=" : "",
+			st->wave > 0 && st->wave < WAVE_MODES ? xdj_wave_name[st->wave] : "",
+			st->wave > 0 && st->wave < WAVE_MODES ? "\n" : "",
+			st->wave_bright ? "wave-bright=dim\n" : "",
+			st->scroll ? "scroll=smooth\n" : "",
 			sy ? "sync=" : "", sy ? xdj_sync_name[st->sync] : "", sy ? "\n" : "",
 			st->measure_next ? "next=measure\n" : "");
 }
@@ -509,7 +519,7 @@ static inline void gui_cave_build(uint32_t *w, uint32_t fn_addr)
 	w[7] = 0xe1a00000;			/* nop (never reached) */
 }
 
-static const uint32_t gui_period_ms[GUI_RATES] = { 50, 33 };	/* ms per frame, by setting */
+static const uint32_t gui_period_ms[GUI_RATES] = { 50, 33, 17 };	/* ms per frame, by setting (20 / 30 / 60 fps) */
 
 /* Sleep after a frame that took dt ms. On time: the rest of the period. Late (dt >= period): at 20 fps exactly
  * Pioneer (draw the next frame at once, b3aac/b3ab0); at higher rates also at once, unless the previous frame was
@@ -1126,6 +1136,63 @@ static inline uint16_t pwv5_rgb565(uint16_t v)
 }
 
 static inline uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static inline uint16_t be16(const uint8_t *p) { return (uint16_t)((uint32_t)p[0] << 8 | p[1]); }
+static inline uint16_t xdj_rgb565(uint8_t r, uint8_t g, uint8_t b)
+{
+	return (uint16_t)(((uint32_t)(r >> 3) << 11) | ((uint32_t)(g >> 2) << 5) | (uint32_t)(b >> 3));
+}
+
+struct xdj_cue {
+	uint8_t hc;		/* 1..8 = Hot Cue A..H */
+	uint8_t loop;		/* 1 if hot loop, 0 if cue point */
+	uint16_t rgb;		/* RGB565 rekordbox colour, 0 = default green/orange */
+	uint32_t ms;		/* position in ms */
+	uint32_t end_ms;	/* loop end in ms (when loop != 0) */
+};
+
+/* Parse rekordbox PCO2 type 1 (hot cues A-H + colours) from an .EXT analysis file. */
+static inline uint8_t anlz_pco2(const uint8_t *d, size_t len, struct xdj_cue out[8])
+{
+	size_t o;
+	uint8_t ncue = 0;
+	if (!d || len < 12 || memcmp(d, "PMAI", 4) != 0) return 0;
+	o = be32(d + 4);
+	if (o < 12) return 0;
+	while (o <= len && len - o >= 20) {
+		uint32_t lh = be32(d + o + 4), lt = be32(d + o + 8);
+		if (lh < 12 || lt < lh || lt > len - o) break;
+		if (memcmp(d + o, "PCO2", 4) == 0 && be32(d + o + 12) == 1) {
+			unsigned n = be16(d + o + 16), i;
+			size_t q = o + lh;
+			for (i = 0; i < n && q + 0x1c <= o + lt && ncue < 8; i++) {
+				uint32_t el = be32(d + q + 8);
+				uint32_t hc;
+				uint16_t rgb = 0;
+				if (el < 0x1c || el > o + lt - q || memcmp(d + q, "PCP2", 4) != 0) break;
+				hc = be32(d + q + 12);
+				if (el >= 0x2c) {
+					uint32_t lc = be32(d + q + 0x28);
+					if (lc <= el && 0x2c + lc + 4 <= el) {
+						const uint8_t *c = d + q + 0x2c + lc;	/* code, R, G, B */
+						if (c[0] || c[1] || c[2] || c[3])
+							rgb = xdj_rgb565(c[1], c[2], c[3]);
+					}
+				}
+				if (hc >= 1 && hc <= 8) {
+					out[ncue].hc = (uint8_t)hc;
+					out[ncue].loop = d[q + 0x10] == 2 ? 1 : 0;
+					out[ncue].rgb = rgb;
+					out[ncue].ms = be32(d + q + 0x14);
+					out[ncue].end_ms = be32(d + q + 0x18);
+					ncue++;
+				}
+				q += el;
+			}
+		}
+		o += lt;
+	}
+	return ncue;
+}
 
 /* rekordbox analysis file (.DAT/.EXT/.2EX): "PMAI", u32 header length, u32 file length, then tags of 4 chars, u32
  * header length, u32 tag length (big-endian). Returns the tag's start with *hl and *tl, or NULL if it is missing or
@@ -1183,10 +1250,34 @@ static inline uint32_t wave_sig(uint32_t count, const uint8_t *buf)
 	return h;
 }
 
+/* Dim an RGB565 colour to ~56% (5/8) brightness for dark-booth club mode (zero division, zero channel bleed). */
+static inline uint16_t wave_dim_rgb565(uint16_t c)
+{
+	return (uint16_t)(((c >> 1) & 0x7befu) + ((c >> 3) & 0x18e3u));
+}
+
+/* Remap a rekordbox RGB565 waveform colour (R=low, G=mid, B=high) into Denon Engine OS / Prime 4
+ * tri-band style: low = electric blue (#006BFF), mid = vibrant Prime emerald green (#00E852),
+ * high = crisp white (#FFFFFF). Used when a track has .EXT (PWV5/PWV4) without .2EX (PWV7/PWV6). */
+static inline uint16_t wave_denon_rgb565(uint16_t c)
+{
+	uint32_t lo, mi, hi, r5, g6, b5;
+	if (!c) return 0;
+	lo = (c >> 11) & 31u;
+	mi = (c >> 6) & 31u;
+	hi = c & 31u;
+	r5 = hi;
+	g6 = (mi * 58u + lo * 26u + hi * 63u) >> 5;
+	b5 = (lo * 31u + mi * 10u + hi * 31u) >> 5;
+	if (g6 > 63u) g6 = 63u;
+	if (b5 > 31u) b5 = 31u;
+	return (uint16_t)((r5 << 11) | (g6 << 5) | b5);
+}
+
 /* One column as 0x1caf58 draws it. rgb = a colour per entry (n of them; 0 = none) or NULL: Pioneer's blue. With
  * colours, a column covering several entries takes the colour of its tallest one (Pioneer: the first one's). */
-static inline void wave_draw_col(uint16_t *canvas, uint32_t deck, uint32_t col, const uint8_t *buf, const uint8_t *flags,
-				 uint32_t start, uint32_t end, float zoom, const uint16_t *rgb, uint32_t n)
+static inline void wave_draw_col_mode(uint16_t *canvas, uint32_t deck, uint32_t col, const uint8_t *buf, const uint8_t *flags,
+				      uint32_t start, uint32_t end, float zoom, const uint16_t *rgb, uint32_t n, int denon, int dim)
 {
 	uint32_t h = buf[2 * start], top = start, i, y;
 	uint16_t c = 0, *px;
@@ -1201,11 +1292,21 @@ static inline void wave_draw_col(uint16_t *canvas, uint32_t deck, uint32_t col, 
 		h = 1;
 	else if (h > WAVE_HALF)
 		h = WAVE_HALF;
-	if (rgb && top < n) c = rgb[top];
+	if (rgb && top < n) {
+		c = rgb[top];
+		if (denon && c) c = wave_denon_rgb565(c);
+	}
 	if (!c) c = wave_blue[buf[2 * start + 1] < 7 ? buf[2 * start + 1] : 7];
+	if (dim) c = wave_dim_rgb565(c);
 	px = canvas + (WAVE_DECK_ROWS * deck + WAVE_MID) * WAVE_W + col;
 	for (y = 0; y < WAVE_HALF; y++, px -= WAVE_W)
 		*px = y < h ? c : !(f & 6) ? 0 : (f & 4) ? 0x3186 : 0xb300;
+}
+
+static inline void wave_draw_col(uint16_t *canvas, uint32_t deck, uint32_t col, const uint8_t *buf, const uint8_t *flags,
+				 uint32_t start, uint32_t end, float zoom, const uint16_t *rgb, uint32_t n)
+{
+	wave_draw_col_mode(canvas, deck, col, buf, flags, start, end, zoom, rgb, n, 0, 0);
 }
 
 /* ---- 3-band detail waveform ----
@@ -1229,6 +1330,9 @@ static const uint8_t band_hi31[129] = {	/* ceil(31 * (0.5 - 0.5 * cos(pi * v / 1
 /* Row colour by the bands that reach it (low 4 | mid 2 | high 1), overlaps blended as the NXS2 mod does (rekordbox
  * shows the same blend). */
 static const uint16_t band_rgb[8] = { 0x0000, 0xffff, 0xfd20, 0xff9a, 0x02bc, 0xd6ff, 0xb341, 0xf75a };
+/* Denon DJ Engine OS / Prime 4 tri-band palette (low 4 | mid 2 | high 1):
+ * low = electric blue (#006BFF), mid = Prime emerald green (#00E852), high = crisp white (#FFFFFF). */
+static const uint16_t band_denon[8] = { 0x0000, 0xffff, 0x074a, 0x97f6, 0x035f, 0x8e5f, 0x0657, 0xcfff };
 /* The cue/loop shading in 3-band: dark red-brown, as Pioneer's 0xb300 is the low + mid blend's colour. */
 #define BAND_LOOP 0x50c0
 
@@ -1246,15 +1350,15 @@ static inline void band_rows(const uint8_t *e, uint8_t *out)
 }
 
 /* One column in 3-band: Pioneer's entry range (wave_draw_col), canvas and shading (bit 1 BAND_LOOP); the rows of each band from b (3
- * per entry, n entries). A column that starts past the track's entries (rbp's extra ones) is Pioneer's blue one. */
-static inline void wave_draw_col3(uint16_t *canvas, uint32_t deck, uint32_t col, const uint8_t *buf, const uint8_t *flags,
-				  uint32_t start, uint32_t end, float zoom, const uint8_t *b, uint32_t n)
+ * per entry, n entries), coloured with pal[8]. A column that starts past the track's entries (rbp's extra ones) is Pioneer's blue one. */
+static inline void wave_draw_col3_pal(uint16_t *canvas, uint32_t deck, uint32_t col, const uint8_t *buf, const uint8_t *flags,
+				      uint32_t start, uint32_t end, float zoom, const uint8_t *b, uint32_t n, const uint16_t pal[8], int dim)
 {
 	uint32_t lo, mi, hi, i, y, last = start + 1;
 	uint8_t f = flags[12 * start + 8];
 	uint16_t *px;
 	if (start >= n) {
-		wave_draw_col(canvas, deck, col, buf, flags, start, end, zoom, NULL, 0);
+		wave_draw_col_mode(canvas, deck, col, buf, flags, start, end, zoom, NULL, 0, 0, dim);
 		return;
 	}
 	if (zoom > 1.0f && zoom <= 32.0f && end > last)
@@ -1270,8 +1374,14 @@ static inline void wave_draw_col3(uint16_t *canvas, uint32_t deck, uint32_t col,
 	px = canvas + (WAVE_DECK_ROWS * deck + WAVE_MID) * WAVE_W + col;
 	for (y = 0; y < WAVE_HALF; y++, px -= WAVE_W) {
 		uint32_t k = (y < lo) << 2 | (y < mi) << 1 | (y < hi);
-		*px = k ? band_rgb[k] : !(f & 6) ? 0 : (f & 4) ? 0x3186 : BAND_LOOP;
+		*px = k ? (dim ? wave_dim_rgb565(pal[k]) : pal[k]) : !(f & 6) ? 0 : (f & 4) ? 0x3186 : BAND_LOOP;
 	}
+}
+
+static inline void wave_draw_col3(uint16_t *canvas, uint32_t deck, uint32_t col, const uint8_t *buf, const uint8_t *flags,
+				  uint32_t start, uint32_t end, float zoom, const uint8_t *b, uint32_t n)
+{
+	wave_draw_col3_pal(canvas, deck, col, buf, flags, start, end, zoom, b, n, band_rgb, 0);
 }
 
 /* ---- Colour overview ----
@@ -1410,23 +1520,126 @@ static inline void ov_bands(const uint8_t *p6, uint8_t *b3)
 }
 
 /* The strip as 0x1f8518 draws it into the locked surface (pitch px per row). ov = the deck's pairs; rgb = a colour per
- * entry (0 = none) or NULL: Pioneer's colours. With b3 (ov_bands) the bars are the stacked bands instead. */
-static inline void ov_strip(uint16_t *px, uint32_t pitch, const uint8_t *ov, const uint16_t *rgb, const uint8_t *b3)
+ * entry (0 = none) or NULL: Pioneer's colours. With b3 (ov_bands) the bars are the stacked bands instead using pal. */
+static inline void ov_strip_pal(uint16_t *px, uint32_t pitch, const uint8_t *ov, const uint16_t *rgb, const uint8_t *b3,
+				const uint16_t pal[8], int denon, int dim)
 {
 	uint32_t x, y, s = 0;
+	uint16_t p4 = dim ? wave_dim_rgb565(pal[4]) : pal[4];
+	uint16_t p2 = dim ? wave_dim_rgb565(pal[2]) : pal[2];
+	uint16_t p1 = dim ? wave_dim_rgb565(pal[1]) : pal[1];
 	memset(px, 0, (size_t)pitch * 2 * OV_H);
 	for (x = 0; x < OV_W && ov[2 * s]; x++) {
 		uint32_t bar = (uint32_t)((uint64_t)(34u * ov[2 * s]) * 0x4ec4ec4fu >> 35) & 0xff, w = ov[2 * s + 1];
 		uint16_t c = rgb ? rgb[s] : 0, *p = px + pitch * (OV_H - 1) + x;
+		if (denon && c) c = wave_denon_rgb565(c);
 		if (!c) c = ov_blue[w < 6 ? w : 6];
+		if (dim) c = wave_dim_rgb565(c);
 		if (bar > OV_H) bar = OV_H;
 		if (b3)
 			for (y = 0; y < OV_H; y++, p -= pitch)
-				*p = y < b3[3 * s] ? band_rgb[4] : y < b3[3 * s + 1] ? band_rgb[2] : y < b3[3 * s + 2] ? band_rgb[1] : 0;
+				*p = y < b3[3 * s] ? p4 : y < b3[3 * s + 1] ? p2 : y < b3[3 * s + 2] ? p1 : 0;
 		else
 			for (y = 0; y < OV_H; y++, p -= pitch) *p = y < bar ? c : 0;
 		if (!(++s & 3)) s++;
 	}
+}
+
+static inline void ov_strip(uint16_t *px, uint32_t pitch, const uint8_t *ov, const uint16_t *rgb, const uint8_t *b3)
+{
+	ov_strip_pal(px, pitch, ov, rgb, b3, band_rgb, 0, 0);
+}
+
+/* Extract UTF-8 path from PPTH tag (UTF-16BE) into dst[cap]. */
+static inline void anlz_ppth_utf8(const uint8_t *d, size_t n, char *dst, size_t cap)
+{
+	uint32_t hl, tl, plen, i;
+	const uint8_t *p = d ? anlz_tag(d, n, "PPTH", &hl, &tl) : NULL;
+	size_t o = 0;
+	if (!cap) return;
+	dst[0] = '\0';
+	if (!p || hl < 16 || tl <= hl) return;
+	plen = be32(p + 12);
+	if (plen > tl - hl) plen = tl - hl;
+	for (i = 0; i + 1 < plen && o + 4 < cap; i += 2) {
+		uint16_t u = be16(p + hl + i);
+		if (u == 0) break;
+		if (u < 0x80) dst[o++] = (char)u;
+		else if (u < 0x800) {
+			dst[o++] = (char)(0xc0 | (u >> 6));
+			dst[o++] = (char)(0x80 | (u & 0x3f));
+		} else {
+			dst[o++] = (char)(0xe0 | (u >> 12));
+			dst[o++] = (char)(0x80 | ((u >> 6) & 0x3f));
+			dst[o++] = (char)(0x80 | (u & 0x3f));
+		}
+	}
+	dst[o] = '\0';
+}
+
+/* Extract initial BPM*100 from PQTZ tag. */
+static inline uint16_t anlz_pqtz_bpm100(const uint8_t *d, size_t n)
+{
+	uint32_t hl, tl, c;
+	const uint8_t *p = d ? anlz_tag(d, n, "PQTZ", &hl, &tl) : NULL;
+	if (!p || hl < 24) return 0;
+	c = be32(p + 20);
+	if (c == 0 || hl + 8 > tl) return 0;
+	return be16(p + hl + 2);
+}
+
+/* Collect up to 16 sorted unique cue timestamps (ms) from PCO2 (hot + memory) and PCOB (memory + hot) for CUE COUNTDOWN. */
+static inline uint8_t anlz_collect_cues(const uint8_t *ext, size_t len, const uint8_t *dat, size_t dlen, uint32_t out[16])
+{
+	uint8_t cnt = 0;
+	const uint8_t *srcs[2] = { ext, dat };
+	size_t slens[2] = { len, dlen };
+	int s;
+	for (s = 0; s < 2; s++) {
+		const uint8_t *d = srcs[s];
+		size_t dl = slens[s], o;
+		if (!d || dl < 12 || memcmp(d, "PMAI", 4) != 0) continue;
+		o = be32(d + 4);
+		if (o < 12) continue;
+		while (o <= dl && dl - o >= 20) {
+			uint32_t lh = be32(d + o + 4), lt = be32(d + o + 8);
+			if (lh < 12 || lt < lh || lt > dl - o) break;
+			if (memcmp(d + o, "PCO2", 4) == 0 && lh >= 20) {
+				unsigned n = be16(d + o + 16), i;
+				size_t q = o + lh;
+				for (i = 0; i < n && q + 0x18 <= o + lt; i++) {
+					uint32_t el = be32(d + q + 8);
+					if (el < 0x18 || el > o + lt - q || memcmp(d + q, "PCP2", 4) != 0) break;
+					uint32_t ms = be32(d + q + 0x14);
+					int dup = 0, k;
+					for (k = 0; k < cnt; k++) if (out[k] == ms) { dup = 1; break; }
+					if (!dup && cnt < 16) out[cnt++] = ms;
+					q += el;
+				}
+			} else if (memcmp(d + o, "PCOB", 4) == 0 && lh >= 24) {
+				unsigned n = be16(d + o + 18), i;
+				size_t q = o + lh;
+				for (i = 0; i < n && q + 0x28 <= o + lt; i++) {
+					uint32_t el = be32(d + q + 8);
+					if (el < 0x28 || el > o + lt - q || memcmp(d + q, "PCPT", 4) != 0) break;
+					uint32_t ms = be32(d + q + 0x20);
+					int dup = 0, k;
+					for (k = 0; k < cnt; k++) if (out[k] == ms) { dup = 1; break; }
+					if (!dup && cnt < 16) out[cnt++] = ms;
+					q += el;
+				}
+			}
+			o += lt;
+		}
+	}
+	/* Simple insertion sort ascending */
+	for (uint8_t i = 1; i < cnt; i++) {
+		uint32_t v = out[i];
+		int j = (int)i - 1;
+		while (j >= 0 && out[j] > v) { out[j + 1] = out[j]; j--; }
+		out[j + 1] = v;
+	}
+	return cnt;
 }
 
 /* A track's colours, made by the worker from its .EXT file (PWV3 kept to recognise it in a deck's buffer). Only
@@ -1444,12 +1657,18 @@ struct wave_track {
 	const uint16_t *ovc;		/* and a colour for each, 0 = none */
 	const uint8_t *bands;		/* 3-band rows per entry (band_rows, 3 * n), or NULL */
 	const uint8_t *ov3;		/* the overview's 3-band rows (ov_bands, 3 * OV_N; only with ovp), or NULL */
+	struct xdj_cue cue[8];		/* hot cues A-H from PCO2 (rekordbox colours + E-H) */
+	uint8_t ncue;
+	uint8_t nall_cues;		/* sorted memory + hot cues for CUE COUNTDOWN */
+	uint16_t bpm100;		/* BPM * 100 from PQTZ (for Web Console & Play History) */
+	uint32_t all_cue_ms[16];
+	char path[160];			/* track audio path from PPTH (UTF-8) */
 };
 
 /* A track from the bytes of its .EXT file: PWV3 and PWV5 with the same number of entries (one malloc). NULL if
  * either is missing or broken, or no memory. With the .DAT's PWAV (dat may be NULL) and the .EXT's PWV4 also the
  * overview, else ovp and ovc are NULL. With the .2EX (x2 may be NULL): PWV7 with PWV3's count gives bands, PWV6 (and
- * the overview) ov3; else they are NULL. */
+ * the overview) ov3; else they are NULL. Also parses PCO2 hot cues A-H, memory cues, PPTH, and PQTZ BPM. */
 static inline struct wave_track *wave_track_new(const uint8_t *ext, size_t len, const uint8_t *dat, size_t dlen,
 						const uint8_t *x2, size_t x2len, uint32_t key)
 {
@@ -1498,6 +1717,11 @@ static inline struct wave_track *wave_track_new(const uint8_t *ext, size_t len, 
 	t->key = key;
 	t->rgb = rgb;
 	t->pwv3 = pw;
+	t->ncue = anlz_pco2(ext, len, t->cue);
+	t->nall_cues = anlz_collect_cues(ext, len, dat, dlen, t->all_cue_ms);
+	t->bpm100 = dat ? anlz_pqtz_bpm100(dat, dlen) : 0;
+	anlz_ppth_utf8(dat ? dat : ext, dat ? dlen : len, t->path, sizeof(t->path));
+	if (!t->path[0]) anlz_ppth_utf8(ext, len, t->path, sizeof(t->path));
 	return t;
 }
 
@@ -1512,15 +1736,16 @@ struct wave_env {
 	ov_lock_fn *ov_lock;		/* OV_LOCK */
 	ov_unlock_fn *ov_unlock;	/* OV_UNLOCK */
 	uint32_t ov_ours, ov_stock;	/* overviews drawn (counted, not reported) */
+	int dim;			/* WAVEFORM BRIGHT: 0 = NORMAL, 1 = DIM */
 };
 
-/* The column function in RGB (bands 0) or 3-band mode. Draws with the deck's track only if every address is the
- * expected one, Pioneer's buffer still holds what the track was matched with (count and fingerprint, on every column:
- * ~0.3 ms per frame, and no frame can mix two tracks) and, in 3-band, the track has bands; anything else is
- * Pioneer's own routine. */
-static inline void wave_col_any(struct wave_env *e, int bands, uint32_t deck, uint32_t col, uint32_t start, uint32_t end,
+/* The column function in BLUE-DIM (mode -1), RGB (mode 0), 3-band (mode 1), or Denon Prime 4 style (mode 2).
+ * Draws with the deck's track only if every address is the expected one and Pioneer's buffer still holds what
+ * the track was matched with. In BLUE-DIM mode (or fallback when dim=1), dims Pioneer's blue waveform too. */
+static inline void wave_col_any(struct wave_env *e, int mode, uint32_t deck, uint32_t col, uint32_t start, uint32_t end,
 				float zoom)
 {
+	int dim = __atomic_load_n(&e->dim, __ATOMIC_RELAXED);
 	if (deck < 2 && col < WAVE_W && start < WAVE_MAX && end <= WAVE_MAX) {
 #define WAVE_U32(a) (*(const uint32_t *)(e->base + (a)))
 		uint32_t p = WAVE_U32(e->ctx + 32 * deck + 4);
@@ -1534,26 +1759,51 @@ static inline void wave_col_any(struct wave_env *e, int bands, uint32_t deck, ui
 			if (buf == WAVE_BUF0 + deck * WAVE_BUF_STEP && flags == WAVE_FLAGS0 + deck * WAVE_FLAGS_STEP && canvas &&
 			    count <= WAVE_MAX) {
 				const uint8_t *b = (const uint8_t *)(e->base + buf);
+				if (mode < 0) {
+					wave_draw_col_mode((uint16_t *)(e->base + canvas), deck, col, b,
+							   (const uint8_t *)(e->base + flags), start, end, zoom,
+							   NULL, 0, 0, dim);
+					__atomic_add_fetch(&e->ours, 1, __ATOMIC_RELAXED);
+					return;
+				}
 				struct wave_track *t;
 				__atomic_add_fetch(&e->inflight, 1, __ATOMIC_SEQ_CST);
 				t = __atomic_load_n(&e->pub[deck], __ATOMIC_SEQ_CST);
-				if (t && t->count[deck] == count && t->sig[deck] == wave_sig(count, b) && (!bands || t->bands)) {
-					if (bands)
-						wave_draw_col3((uint16_t *)(e->base + canvas), deck, col, b,
-							       (const uint8_t *)(e->base + flags), start, end, zoom, t->bands, t->n);
+				if (t && t->count[deck] == count && t->sig[deck] == wave_sig(count, b) && (mode != 1 || t->bands)) {
+					if (mode == 1)
+						wave_draw_col3_pal((uint16_t *)(e->base + canvas), deck, col, b,
+								   (const uint8_t *)(e->base + flags), start, end, zoom,
+								   t->bands, t->n, band_rgb, dim);
+					else if (mode == 2 && t->bands)
+						wave_draw_col3_pal((uint16_t *)(e->base + canvas), deck, col, b,
+								   (const uint8_t *)(e->base + flags), start, end, zoom,
+								   t->bands, t->n, band_denon, dim);
 					else
-						wave_draw_col((uint16_t *)(e->base + canvas), deck, col, b,
-							      (const uint8_t *)(e->base + flags), start, end, zoom, t->rgb, t->n);
+						wave_draw_col_mode((uint16_t *)(e->base + canvas), deck, col, b,
+								   (const uint8_t *)(e->base + flags), start, end, zoom,
+								   t->rgb, t->n, mode == 2, dim);
 					__atomic_sub_fetch(&e->inflight, 1, __ATOMIC_RELEASE);
 					__atomic_add_fetch(&e->ours, 1, __ATOMIC_RELAXED);
 					return;
 				}
 				__atomic_sub_fetch(&e->inflight, 1, __ATOMIC_RELEASE);
+				if (dim) {
+					wave_draw_col_mode((uint16_t *)(e->base + canvas), deck, col, b,
+							   (const uint8_t *)(e->base + flags), start, end, zoom,
+							   NULL, 0, 0, 1);
+					__atomic_add_fetch(&e->ours, 1, __ATOMIC_RELAXED);
+					return;
+				}
 			}
 		}
 	}
 	__atomic_add_fetch(&e->stock, 1, __ATOMIC_RELAXED);
 	e->orig(deck, col, start, end, zoom);
+}
+
+static inline void wave_col_run_blue(struct wave_env *e, uint32_t deck, uint32_t col, uint32_t start, uint32_t end, float zoom)
+{
+	wave_col_any(e, -1, deck, col, start, end, zoom);
 }
 
 static inline void wave_col_run(struct wave_env *e, uint32_t deck, uint32_t col, uint32_t start, uint32_t end, float zoom)
@@ -1566,27 +1816,48 @@ static inline void wave_col_run3(struct wave_env *e, uint32_t deck, uint32_t col
 	wave_col_any(e, 1, deck, col, start, end, zoom);
 }
 
-/* The overview routine in RGB (bands 0) or 3-band mode. Draws with a published track (the deck's, else the other
- * deck's: the same track may be on both) only if its overview is exactly what rbp holds for the deck now (800 bytes,
- * on every call) and, in 3-band, it has the 3-band overview; then with the same lock, clearing and columns as
- * Pioneer, from the track's copy. Anything else is Pioneer's routine. */
-static inline void ov_any(struct wave_env *e, int bands)
+static inline void wave_col_run_denon(struct wave_env *e, uint32_t deck, uint32_t col, uint32_t start, uint32_t end, float zoom)
 {
+	wave_col_any(e, 2, deck, col, start, end, zoom);
+}
+
+/* The overview routine in BLUE-DIM (mode -1), RGB (mode 0), 3-band (mode 1), or Denon Prime 4 style (mode 2).
+ * Draws with a published track only if its overview is exactly what rbp holds for the deck now. */
+static inline void ov_any(struct wave_env *e, int mode)
+{
+	int dim = __atomic_load_n(&e->dim, __ATOMIC_RELAXED);
 	uint32_t d = *(const uint32_t *)(e->base + OV_VIEW);
 	if (d < 2) {
 		const uint8_t *buf = (const uint8_t *)(e->base + OV_BUF + OV_DECK_BYTES * d);
+		if (mode < 0) {
+			uint32_t s = *(const uint32_t *)(e->base + OV_VIEW + 0x10 + 4 * d), pitch = 0;
+			void *px = NULL;
+			if (s && e->ov_lock(s, &px, &pitch) == 0) {
+				if (px) ov_strip_pal(px, pitch >> 1, buf, NULL, NULL, band_rgb, 0, dim);
+				e->ov_unlock(s);
+			}
+			__atomic_add_fetch(&e->ov_ours, 1, __ATOMIC_RELAXED);
+			return;
+		}
 		struct wave_track *t = NULL;
 		uint32_t k;
 		__atomic_add_fetch(&e->inflight, 1, __ATOMIC_SEQ_CST);
 		for (k = 0; k < 2; k++) {
 			t = __atomic_load_n(&e->pub[d ^ k], __ATOMIC_SEQ_CST);
-			if (t && t->ovp && (!bands || t->ov3) && memcmp(buf, t->ovp, 2 * OV_N) == 0) break;
+			if (t && t->ovp && (mode != 1 || t->ov3) && memcmp(buf, t->ovp, 2 * OV_N) == 0) break;
 		}
 		if (k < 2) {
 			uint32_t s = *(const uint32_t *)(e->base + OV_VIEW + 0x10 + 4 * d), pitch = 0;
 			void *px = NULL;
 			if (s && e->ov_lock(s, &px, &pitch) == 0) {
-				if (px) ov_strip(px, pitch >> 1, t->ovp, bands ? NULL : t->ovc, bands ? t->ov3 : NULL);
+				if (px) {
+					if (mode == 1)
+						ov_strip_pal(px, pitch >> 1, t->ovp, NULL, t->ov3, band_rgb, 0, dim);
+					else if (mode == 2 && t->ov3)
+						ov_strip_pal(px, pitch >> 1, t->ovp, NULL, t->ov3, band_denon, 0, dim);
+					else
+						ov_strip_pal(px, pitch >> 1, t->ovp, t->ovc, NULL, band_rgb, mode == 2, dim);
+				}
 				e->ov_unlock(s);
 			}
 			__atomic_sub_fetch(&e->inflight, 1, __ATOMIC_RELEASE);
@@ -1594,9 +1865,24 @@ static inline void ov_any(struct wave_env *e, int bands)
 			return;
 		}
 		__atomic_sub_fetch(&e->inflight, 1, __ATOMIC_RELEASE);
+		if (dim) {
+			uint32_t s = *(const uint32_t *)(e->base + OV_VIEW + 0x10 + 4 * d), pitch = 0;
+			void *px = NULL;
+			if (s && e->ov_lock(s, &px, &pitch) == 0) {
+				if (px) ov_strip_pal(px, pitch >> 1, buf, NULL, NULL, band_rgb, 0, 1);
+				e->ov_unlock(s);
+			}
+			__atomic_add_fetch(&e->ov_ours, 1, __ATOMIC_RELAXED);
+			return;
+		}
 	}
 	__atomic_add_fetch(&e->ov_stock, 1, __ATOMIC_RELAXED);
 	e->ov_orig();
+}
+
+static inline void ov_run_blue(struct wave_env *e)
+{
+	ov_any(e, -1);
 }
 
 static inline void ov_run(struct wave_env *e)
@@ -1607,6 +1893,11 @@ static inline void ov_run(struct wave_env *e)
 static inline void ov_run3(struct wave_env *e)
 {
 	ov_any(e, 1);
+}
+
+static inline void ov_run_denon(struct wave_env *e)
+{
+	ov_any(e, 2);
 }
 
 /* ---- The worker's side: a few tracks cached, matched to the decks' buffers, published. ---- */
@@ -2090,4 +2381,335 @@ static inline void bj_cave_build(uint32_t *w, uint32_t abl_fn, uint32_t pad_fn)
 	bj_seq_build(w + BJ_SEQ_WORDS, BJ_CAVE + 4 * BJ_SEQ_WORDS, BJ_PAD_SITE, BJ_PAD_ORIG, pad_fn);
 }
 
+/* ---------- SSH / SFTP server settings and 4-digit PIN hashing ----------
+ * Runs combined Dropbear (SSH + embedded SFTP v3) on Core 0 at lowest priority when enabled in Utility.
+ * Off by default. The 4-digit root PIN hash is stored in /root/rbp/xdjmod-sshpass (0600) as:
+ *     $xdj256$<32-hex-salt>$<64-hex-digest>
+ * computed via 10,000 rounds of salted SHA-256 (matching device/ssh/patch_dropbear.py).
+ */
+#define SSH_PIN_LEN		4
+#define SSH_HASH_ROUNDS		10000u
+#define SSH_HASH_STR_LEN	105	/* "$xdj256$" (8) + salt (32) + "$" (1) + digest (64) */
+
+struct ssh_settings {
+	int enabled;		/* 0 = OFF (default), 1 = ON */
+	char pin[5];		/* 4-digit PIN + NUL, or empty if not set yet */
+};
+
+static inline void ssh_settings_default(struct ssh_settings *st)
+{
+	st->enabled = 0;
+	st->pin[0] = '\0';
+}
+
+static inline int ssh_pin_valid(const char *p, size_t n)
+{
+	size_t i;
+	if (n != SSH_PIN_LEN) return 0;
+	for (i = 0; i < SSH_PIN_LEN; i++)
+		if (p[i] < '0' || p[i] > '9') return 0;
+	return 1;
+}
+
+static inline void ssh_settings_parse(struct ssh_settings *st, const char *txt, size_t n)
+{
+	const char *p = txt, *end = txt + n;
+	ssh_settings_default(st);
+	while (p < end) {
+		const char *eol = memchr(p, '\n', (size_t)(end - p));
+		size_t len;
+		if (!eol) eol = end;
+		len = (size_t)(eol - p);
+		while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ')) len--;
+		if (len > 4 && !strncmp(p, "ssh=", 4)) {
+			st->enabled = (len == 6 && !strncmp(p + 4, "on", 2)) ? 1 : 0;
+		} else if (len == 13 + SSH_PIN_LEN && !strncmp(p, "ssh-pass=pin:", 13) &&
+			   ssh_pin_valid(p + 13, SSH_PIN_LEN)) {
+			memcpy(st->pin, p + 13, SSH_PIN_LEN);
+			st->pin[SSH_PIN_LEN] = '\0';
+		}
+		p = eol + 1;
+	}
+}
+
+static inline int ssh_settings_format(const struct ssh_settings *st, char *out, size_t n)
+{
+	int o = 0;
+	if (st->enabled)
+		o += snprintf(out + o, n - (size_t)o, "ssh=on\n");
+	if (ssh_pin_valid(st->pin, strlen(st->pin)) && o < (int)n)
+		o += snprintf(out + o, n - (size_t)o, "ssh-pass=pin:%s\n", st->pin);
+	return o;
+}
+
+static inline void ssh_ascii_to_utf16(uint16_t *dst, size_t cap, const char *s)
+{
+	size_t i = 0;
+	if (!cap) return;
+	for (; s && s[i] && i + 1 < cap; i++)
+		dst[i] = (uint16_t)(unsigned char)s[i];
+	dst[i] = 0;
+}
+
+/* Self-contained SHA-256 (FIPS 180-4) for salted root password hashing (zero external dependencies). */
+struct xdj_sha256_ctx {
+	uint32_t st[8];
+	uint64_t bits;
+	uint8_t buf[64];
+	size_t used;
+};
+
+static inline uint32_t sha_rotr_(uint32_t x, unsigned n) { return (x >> n) | (x << (32 - n)); }
+
+static inline void xdj_sha256_block_(struct xdj_sha256_ctx *c, const uint8_t b[64])
+{
+	static const uint32_t k[64] = {
+		0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+		0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+		0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+		0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+		0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+		0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+		0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+		0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+	};
+	uint32_t w[64], a, bb, cc, d, e, f, g, h;
+	int i;
+	for (i = 0; i < 16; i++) w[i] = be32(b + 4 * i);
+	for (i = 16; i < 64; i++) {
+		uint32_t s0 = sha_rotr_(w[i - 15], 7) ^ sha_rotr_(w[i - 15], 18) ^ (w[i - 15] >> 3);
+		uint32_t s1 = sha_rotr_(w[i - 2], 17) ^ sha_rotr_(w[i - 2], 19) ^ (w[i - 2] >> 10);
+		w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+	}
+	a = c->st[0]; bb = c->st[1]; cc = c->st[2]; d = c->st[3];
+	e = c->st[4]; f = c->st[5]; g = c->st[6]; h = c->st[7];
+	for (i = 0; i < 64; i++) {
+		uint32_t s1 = sha_rotr_(e, 6) ^ sha_rotr_(e, 11) ^ sha_rotr_(e, 25);
+		uint32_t ch = (e & f) ^ ((~e) & g);
+		uint32_t t1 = h + s1 + ch + k[i] + w[i];
+		uint32_t s0 = sha_rotr_(a, 2) ^ sha_rotr_(a, 13) ^ sha_rotr_(a, 22);
+		uint32_t maj = (a & bb) ^ (a & cc) ^ (bb & cc);
+		uint32_t t2 = s0 + maj;
+		h = g; g = f; f = e; e = d + t1;
+		d = cc; cc = bb; bb = a; a = t1 + t2;
+	}
+	c->st[0] += a; c->st[1] += bb; c->st[2] += cc; c->st[3] += d;
+	c->st[4] += e; c->st[5] += f; c->st[6] += g; c->st[7] += h;
+}
+
+static inline void xdj_sha256_init(struct xdj_sha256_ctx *c)
+{
+	c->st[0] = 0x6a09e667u; c->st[1] = 0xbb67ae85u; c->st[2] = 0x3c6ef372u; c->st[3] = 0xa54ff53au;
+	c->st[4] = 0x510e527fu; c->st[5] = 0x9b05688cu; c->st[6] = 0x1f83d9abu; c->st[7] = 0x5be0cd19u;
+	c->bits = 0;
+	c->used = 0;
+}
+
+static inline void xdj_sha256_update(struct xdj_sha256_ctx *c, const void *data, size_t len)
+{
+	const uint8_t *p = (const uint8_t *)data;
+	c->bits += (uint64_t)len * 8u;
+	while (len > 0) {
+		size_t take = 64 - c->used;
+		if (take > len) take = len;
+		memcpy(c->buf + c->used, p, take);
+		c->used += take;
+		p += take;
+		len -= take;
+		if (c->used == 64) {
+			xdj_sha256_block_(c, c->buf);
+			c->used = 0;
+		}
+	}
+}
+
+static inline void xdj_sha256_final(struct xdj_sha256_ctx *c, uint8_t out[32])
+{
+	uint64_t bits = c->bits;
+	int i;
+	c->buf[c->used++] = 0x80;
+	if (c->used > 56) {
+		memset(c->buf + c->used, 0, 64 - c->used);
+		xdj_sha256_block_(c, c->buf);
+		c->used = 0;
+	}
+	memset(c->buf + c->used, 0, 56 - c->used);
+	for (i = 0; i < 8; i++) c->buf[56 + i] = (uint8_t)(bits >> (56 - 8 * i));
+	xdj_sha256_block_(c, c->buf);
+	for (i = 0; i < 8; i++) {
+		out[4 * i] = (uint8_t)(c->st[i] >> 24);
+		out[4 * i + 1] = (uint8_t)(c->st[i] >> 16);
+		out[4 * i + 2] = (uint8_t)(c->st[i] >> 8);
+		out[4 * i + 3] = (uint8_t)c->st[i];
+	}
+}
+
+/* Format "$xdj256$<32hex-salt>$<64hex-digest>\n" (needs out cap >= 108). */
+static inline int xdj_ssh_hash_format(const uint8_t salt[16], const char *pass, size_t pass_len, char *out, size_t cap)
+{
+	static const char hex[] = "0123456789abcdef";
+	struct xdj_sha256_ctx ctx;
+	uint8_t d[32];
+	uint32_t r;
+	int i;
+	if (cap < SSH_HASH_STR_LEN + 2) return 0;
+	xdj_sha256_init(&ctx);
+	xdj_sha256_update(&ctx, salt, 16);
+	xdj_sha256_update(&ctx, pass, pass_len);
+	xdj_sha256_final(&ctx, d);
+	for (r = 1; r < SSH_HASH_ROUNDS; r++) {
+		xdj_sha256_init(&ctx);
+		xdj_sha256_update(&ctx, d, 32);
+		xdj_sha256_update(&ctx, salt, 16);
+		xdj_sha256_update(&ctx, pass, pass_len);
+		xdj_sha256_final(&ctx, d);
+	}
+	memcpy(out, "$xdj256$", 8);
+	for (i = 0; i < 16; i++) {
+		out[8 + 2 * i] = hex[salt[i] >> 4];
+		out[8 + 2 * i + 1] = hex[salt[i] & 15];
+	}
+	out[40] = '$';
+	for (i = 0; i < 32; i++) {
+		out[41 + 2 * i] = hex[d[i] >> 4];
+		out[41 + 2 * i + 1] = hex[d[i] & 15];
+	}
+	out[105] = '\n';
+	out[106] = '\0';
+	memset(d, 0, sizeof d);
+	memset(&ctx, 0, sizeof ctx);
+	return 106;
+}
+
+/* ---------- Extended feature settings ---------- */
+#define HIST_LIMIT_MODES 5
+static const uint16_t hist_limit_vals[HIST_LIMIT_MODES] = { 10, 50, 100, 200, 500 };
+static const char *const hist_limit_names[HIST_LIMIT_MODES] = { "10", "50", "100", "200", "500" };
+#define HIST_LIMIT_DEFAULT 2	/* 100 tracks */
+
+enum { SAVE_PL_OFF = 0, SAVE_PL_PENDRIVE = 1, SAVE_PL_CONSOLE = 2 };
+
+struct ext_settings {
+	int flac_wav;		/* 1 = ON (default), 0 = OFF */
+	int key_camelot;	/* 0 = CLASSIC (default), 1 = CAMELOT */
+	int hc_colors;		/* 1 = ON (default), 0 = OFF */
+	int hc_eh;		/* 0 = OFF (default), 1 = ON */
+	int hc_loops;		/* 0 = OFF (default), 1 = ON (Hot Cue Loops on A-H) */
+	int cue_countdown;	/* 0 = OFF (default), 1 = ON (Bars/Beats to next Cue HUD) */
+	int folder_contents;	/* 1 = SHOW (default), 0 = HIDDEN */
+	int exfat_usb;		/* 0 = OFF (default), 1 = ON */
+	int ntfs_usb;		/* 0 = OFF (default), 1 = ON (RO), 2 = ON (RW) */
+	int vdj_usb;		/* 0 = OFF (default), 1 = ON (Virtual DJ XML USB) */
+	int enginedj_usb;	/* 0 = OFF (default), 1 = ON (Engine DJ m.db USB) */
+	int rbplus_usb;		/* 0 = OFF (default), 1 = ON (rekordbox Device Library Plus) */
+	int save_playlist;	/* 0 = OFF (default), 1 = ON PENDRIVE, 2 = ON CONSOLE WEBGUI */
+	int hist_limit;		/* 0..4 -> 10, 50, 100 (default), 200, 500 */
+	int web_console;	/* 0 = OFF (default), 1 = ON (LAN HTTP :8080) */
+};
+
+static inline void ext_settings_default(struct ext_settings *st)
+{
+	st->flac_wav = 1;
+	st->key_camelot = 0;
+	st->hc_colors = 1;
+	st->hc_eh = 0;
+	st->hc_loops = 0;
+	st->cue_countdown = 0;
+	st->folder_contents = 1;
+	st->exfat_usb = 0;
+	st->ntfs_usb = 0;
+	st->vdj_usb = 0;
+	st->enginedj_usb = 0;
+	st->rbplus_usb = 0;
+	st->save_playlist = SAVE_PL_OFF;
+	st->hist_limit = HIST_LIMIT_DEFAULT;
+	st->web_console = 0;
+}
+
+static inline void ext_settings_parse(struct ext_settings *st, const char *txt, size_t n)
+{
+	const char *p = txt, *end = txt + n;
+	ext_settings_default(st);
+	while (p < end) {
+		const char *eol = memchr(p, '\n', (size_t)(end - p));
+		if (!eol) eol = end;
+		if (eol - p > 9 && !strncmp(p, "flac-wav=", 9)) {
+			if (xdj_word(p + 9, eol, "off")) st->flac_wav = 0;
+			else if (xdj_word(p + 9, eol, "on")) st->flac_wav = 1;
+		} else if (eol - p > 12 && !strncmp(p, "key-display=", 12)) {
+			if (xdj_word(p + 12, eol, "camelot")) st->key_camelot = 1;
+			else if (xdj_word(p + 12, eol, "classic")) st->key_camelot = 0;
+		} else if (eol - p > 14 && !strncmp(p, "hotcue-colors=", 14)) {
+			if (xdj_word(p + 14, eol, "off")) st->hc_colors = 0;
+			else if (xdj_word(p + 14, eol, "on")) st->hc_colors = 1;
+		} else if (eol - p > 10 && !strncmp(p, "hotcue-eh=", 10)) {
+			if (xdj_word(p + 10, eol, "on")) st->hc_eh = 1;
+			else if (xdj_word(p + 10, eol, "off")) st->hc_eh = 0;
+		} else if (eol - p > 13 && !strncmp(p, "hotcue-loops=", 13)) {
+			if (xdj_word(p + 13, eol, "on")) st->hc_loops = 1;
+			else if (xdj_word(p + 13, eol, "off")) st->hc_loops = 0;
+		} else if (eol - p > 14 && !strncmp(p, "cue-countdown=", 14)) {
+			if (xdj_word(p + 14, eol, "on")) st->cue_countdown = 1;
+			else if (xdj_word(p + 14, eol, "off")) st->cue_countdown = 0;
+		} else if (eol - p > 16 && !strncmp(p, "folder-contents=", 16)) {
+			if (xdj_word(p + 16, eol, "hidden")) st->folder_contents = 0;
+			else if (xdj_word(p + 16, eol, "show")) st->folder_contents = 1;
+		} else if (eol - p > 10 && !strncmp(p, "exfat-usb=", 10)) {
+			if (xdj_word(p + 10, eol, "on")) st->exfat_usb = 1;
+			else if (xdj_word(p + 10, eol, "off")) st->exfat_usb = 0;
+		} else if (eol - p > 9 && !strncmp(p, "ntfs-usb=", 9)) {
+			if (xdj_word(p + 9, eol, "ro")) st->ntfs_usb = 1;
+			else if (xdj_word(p + 9, eol, "rw")) st->ntfs_usb = 2;
+			else if (xdj_word(p + 9, eol, "off")) st->ntfs_usb = 0;
+		} else if (eol - p > 8 && !strncmp(p, "vdj-usb=", 8)) {
+			if (xdj_word(p + 8, eol, "on")) st->vdj_usb = 1;
+			else if (xdj_word(p + 8, eol, "off")) st->vdj_usb = 0;
+		} else if (eol - p > 13 && !strncmp(p, "enginedj-usb=", 13)) {
+			if (xdj_word(p + 13, eol, "on")) st->enginedj_usb = 1;
+			else if (xdj_word(p + 13, eol, "off")) st->enginedj_usb = 0;
+		} else if (eol - p > 11 && !strncmp(p, "rbplus-usb=", 11)) {
+			if (xdj_word(p + 11, eol, "on")) st->rbplus_usb = 1;
+			else if (xdj_word(p + 11, eol, "off")) st->rbplus_usb = 0;
+		} else if (eol - p > 14 && !strncmp(p, "save-playlist=", 14)) {
+			if (xdj_word(p + 14, eol, "pendrive")) st->save_playlist = SAVE_PL_PENDRIVE;
+			else if (xdj_word(p + 14, eol, "console")) st->save_playlist = SAVE_PL_CONSOLE;
+			else if (xdj_word(p + 14, eol, "off")) st->save_playlist = SAVE_PL_OFF;
+		} else if (eol - p > 17 && !strncmp(p, "playlist-history=", 17)) {
+			int k;
+			for (k = 0; k < HIST_LIMIT_MODES; k++)
+				if (xdj_word(p + 17, eol, hist_limit_names[k])) st->hist_limit = k;
+		} else if (eol - p > 12 && !strncmp(p, "web-console=", 12)) {
+			if (xdj_word(p + 12, eol, "on")) st->web_console = 1;
+			else if (xdj_word(p + 12, eol, "off")) st->web_console = 0;
+		}
+		p = eol + 1;
+	}
+}
+
+static inline int ext_settings_format(const struct ext_settings *st, char *out, size_t n)
+{
+	int o = 0;
+	if (!st->flac_wav && o < (int)n) o += snprintf(out + o, n - (size_t)o, "flac-wav=off\n");
+	if (st->key_camelot && o < (int)n) o += snprintf(out + o, n - (size_t)o, "key-display=camelot\n");
+	if (!st->hc_colors && o < (int)n) o += snprintf(out + o, n - (size_t)o, "hotcue-colors=off\n");
+	if (st->hc_eh && o < (int)n) o += snprintf(out + o, n - (size_t)o, "hotcue-eh=on\n");
+	if (st->hc_loops && o < (int)n) o += snprintf(out + o, n - (size_t)o, "hotcue-loops=on\n");
+	if (st->cue_countdown && o < (int)n) o += snprintf(out + o, n - (size_t)o, "cue-countdown=on\n");
+	if (!st->folder_contents && o < (int)n) o += snprintf(out + o, n - (size_t)o, "folder-contents=hidden\n");
+	if (st->exfat_usb && o < (int)n) o += snprintf(out + o, n - (size_t)o, "exfat-usb=on\n");
+	if (st->ntfs_usb == 1 && o < (int)n) o += snprintf(out + o, n - (size_t)o, "ntfs-usb=ro\n");
+	else if (st->ntfs_usb == 2 && o < (int)n) o += snprintf(out + o, n - (size_t)o, "ntfs-usb=rw\n");
+	if (st->vdj_usb && o < (int)n) o += snprintf(out + o, n - (size_t)o, "vdj-usb=on\n");
+	if (st->enginedj_usb && o < (int)n) o += snprintf(out + o, n - (size_t)o, "enginedj-usb=on\n");
+	if (st->rbplus_usb && o < (int)n) o += snprintf(out + o, n - (size_t)o, "rbplus-usb=on\n");
+	if (st->save_playlist == SAVE_PL_PENDRIVE && o < (int)n) o += snprintf(out + o, n - (size_t)o, "save-playlist=pendrive\n");
+	else if (st->save_playlist == SAVE_PL_CONSOLE && o < (int)n) o += snprintf(out + o, n - (size_t)o, "save-playlist=console\n");
+	if (st->hist_limit >= 0 && st->hist_limit < HIST_LIMIT_MODES && st->hist_limit != HIST_LIMIT_DEFAULT && o < (int)n)
+		o += snprintf(out + o, n - (size_t)o, "playlist-history=%s\n", hist_limit_names[st->hist_limit]);
+	if (st->web_console && o < (int)n) o += snprintf(out + o, n - (size_t)o, "web-console=on\n");
+	return o;
+}
+
 #endif
+
+

@@ -1,0 +1,12 @@
+{
+  "name": "xdjrx-mod",
+  "version": "1.0.1",
+  "private": true,
+  "description": "XDJRX-MOD web builder and firmware mod for the Pioneer DJ XDJ-RX",
+  "scripts": {
+    "dev": "node server.js",
+    "build": "python3 builder/build.py",
+    "start": "node server.js",
+    "lint": "node --check server.js"
+  }
+}

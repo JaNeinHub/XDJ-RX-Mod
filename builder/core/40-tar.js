@@ -88,8 +88,9 @@ XRM.tar = (function () {
 		return n;
 	}
 
-	// stockTar: Pioneer's uncompressed 2.21 tar; lib: our library; aplOld/aplNew: Uint8Array lines.
-	function buildMod(stockTar, lib, aplOld, aplNew) {
+	// stockTar: Pioneer's uncompressed 2.21 tar; lib: our library; aplOld/aplNew: Uint8Array lines;
+	// extras: optional array of { name, data, mode } inserted right after pioneer/libxdjmod.so.
+	function buildMod(stockTar, lib, aplOld, aplNew, extras) {
 		const members = parse(stockTar);
 		const parts = [];
 		let total = 0;
@@ -98,6 +99,21 @@ XRM.tar = (function () {
 			push(d);
 			const pad = (BLOCK - (d.length % BLOCK)) % BLOCK;
 			if (pad) push(new Uint8Array(pad));
+		};
+		const pushFile = (templateHdr, fileName, fileData, mode) => {
+			const l = new Uint8Array(BLOCK);
+			l.set(XRM.hash.ascii(fileName), 0);
+			putOctal(l, 100, 8, mode || 0o755);
+			l.set(templateHdr.subarray(108, 124), 108);	// uid, gid
+			putOctal(l, 124, 12, fileData.length);
+			l.set(templateHdr.subarray(136, 148), 136);	// mtime
+			l[156] = 48;	// '0'
+			l.set(XRM.hash.ascii('ustar\u000000'), 257);
+			l.set(templateHdr.subarray(265, 329), 265);	// uname, gname
+			// devmajor/devminor stay NUL: tarfile writes them only for device files
+			checksum(l);
+			push(l);
+			pushData(fileData);
 		};
 		let sawApl = false, sawRbp = false;
 		for (const m of members) {
@@ -118,20 +134,11 @@ XRM.tar = (function () {
 			push(h);
 			pushData(data);
 			if (m.name === 'pioneer/rbp') {
-				// TarInfo('pioneer/libxdjmod.so'): mode 0755, uid/gid/uname/gname/mtime from rbp, type '0'
-				const l = new Uint8Array(BLOCK);
-				l.set(XRM.hash.ascii('pioneer/libxdjmod.so'), 0);
-				putOctal(l, 100, 8, 0o755);
-				l.set(h.subarray(108, 124), 108);	// uid, gid
-				putOctal(l, 124, 12, lib.length);
-				l.set(h.subarray(136, 148), 136);	// mtime
-				l[156] = 48;	// '0'
-				l.set(XRM.hash.ascii('ustar\u000000'), 257);
-				l.set(h.subarray(265, 329), 265);	// uname, gname
-				// devmajor/devminor stay NUL: tarfile writes them only for device files
-				checksum(l);
-				push(l);
-				pushData(lib);
+				// TarInfo('pioneer/libxdjmod.so') and any bundled extras (dropbear, sftp-server)
+				pushFile(h, 'pioneer/libxdjmod.so', lib, 0o755);
+				if (extras) {
+					for (const ex of extras) pushFile(h, ex.name, ex.data, ex.mode || 0o755);
+				}
 				sawRbp = true;
 			}
 		}

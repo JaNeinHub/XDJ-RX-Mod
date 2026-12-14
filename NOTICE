@@ -24,4 +24,10 @@ Third-party code
 ----------------
 builder/vendor/pako-2.1.0/   pako 2.1.0, (C) 2014-2017 Vitaly Puzrin and Andrei Tuputcyn, MIT AND Zlib licence
                              (builder/vendor/pako-2.1.0/LICENSE)
+device/libxdjmod/dr_flac.h   dr_flac v0.13.5 (mackron/dr_libs), Public Domain (Unlicense) or MIT-0
+device/libxdjmod/xdjmod_ext.h Includes techniques and 2.21 hook patterns adapted from Djpd66/xdj-rx-tools
+                             (GPL-2.0-or-later)
+device/ssh/                  Dropbear SSH (with embedded SFTP v3), MIT licence
+device/exfat/                relan/exfat 1.4.0 (GPL-2.0-or-later) statically linked with libfuse 2.9.9 (LGPL-2.1)
+device/ntfs/                 Tuxera NTFS-3G 2022.10.3 (lowntfs-3g) with internal libfuse-lite (GPL-2.0-or-later)
 The screens shown on the XDJ-RX during an update are drawn with the Aileron font (public domain) built into Pillow.

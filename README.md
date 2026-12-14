@@ -16,11 +16,21 @@ All settings are in **UTILITY** and are kept when you switch off.
 | CUE MODE | NORMAL / SPLIT / SPLIT STEREO |
 | MASTER LEVEL DISPLAY | PRE / POST MASTER LEVEL |
 | MASTER MONO, BOOTH MONO | NO / YES |
-| DISPLAY REFRESH | 20 FPS (original) / 30 FPS |
-| WAVEFORM COLOR | BLUE (original) / RGB / 3-BAND |
+| DISPLAY REFRESH | 20 FPS (original) / 30 FPS (default) / 60 FPS (with real-time UI timer scaling) |
+| SCREEN SYNC | OFF (default) / 1.5 / 3.0 / 4.5 / 6.0 MS (reduces waveform tearing at 30/60 FPS) |
+| WAVEFORM COLOR | BLUE (original) / RGB / 3-BAND / DENON STYLE (Denon Prime 4 blue/green/white palette) |
 | WAVEFORM SCROLL | ORIGINAL / SMOOTH |
 | BEAT JUMP A, BEAT JUMP B | 1 to 32 beats, on the pads (SHIFT + AUTO BEAT LOOP) |
 | JOG LIGHT | TOUCH / ON AIR |
+| FLAC / HI-RES WAV | OFF / ON (FLAC + Vorbis tags, PCM 16/24/32, IEEE float 32/64, 8–192 kHz) |
+| KEY DISPLAY | CLASSIC / CAMELOT (decks, browser lists, sorting & harmonic matching) |
+| HOT CUE COLORS | OFF / ON (rekordbox PCO2 colours for Hot Cues A–H on waveforms) |
+| HOT CUE E-H | OFF / ON (SHIFT + Hot Cue pads A–D trigger Hot Cues E–H) |
+| FOLDER CONTENTS | HIDDEN / SHOW (show rekordbox `Contents` folder in `[FOLDER]`) |
+| EXFAT USB | OFF / ON (userspace `mount.exfat-fuse` auto-mount, zero rootfs edits) |
+| NTFS USB | OFF (default) / ON (READ-ONLY) / ON (READ-WRITE) (userspace low-level `lowntfs-3g`, zero rootfs edits) |
+| SSH SERVER | OFF / ON (combined Dropbear SSH + embedded SFTP v3 on port 22, displays `eth0` IP) |
+| SSH ROOT PIN | 4-digit root PIN (random or custom via Browse knob) |
 
 - **SPLIT** is Pioneer's built-in split cue, always on: cue left, master right.
 - **SPLIT STEREO** works like an Allen & Heath Xone:PX5. With nothing cued you hear the master in stereo; when a
@@ -100,7 +110,7 @@ Never attach firmware files, keys or music.
 | Path | What |
 | --- | --- |
 | [`builder/`](builder/) | the web builder: its source, the build script and the tests |
-| [`device/`](device/) | what runs on the XDJ-RX: the library `libxdjmod.so` (C) and the updater script |
+| [`device/`](device/) | what runs on the XDJ-RX: `libxdjmod.so` (C), minimal Dropbear SSH + SFTP v3 (`device/ssh/`), `mount.exfat-fuse` (`device/exfat/`), `ntfs-3g` (`device/ntfs/`), and the updater script |
 | `LICENSE`, `NOTICE` | GPL-3.0, and what is not included |
 | `CHANGELOG.md` | releases |
 
@@ -112,10 +122,18 @@ Never attach firmware files, keys or music.
   [`builder/README.md`](builder/README.md).
 - **The library:** `device/libxdjmod/build.sh` cross-compiles it with zig 0.16.0 and compares the result with the
   library inside the builder. See [`device/README.md`](device/README.md).
+- **SSH & SFTP:** `device/ssh/build.sh` cross-compiles the combined Thumb-2 ARMv7 `dropbear` (SSH + embedded SFTP v3) with zig 0.16.0.
+- **exFAT USB:** `device/exfat/build.sh` cross-compiles `mount.exfat-fuse` (`relan/exfat` 1.4.0 + static `libfuse` 2.9.9) with zig 0.16.0.
+- **NTFS USB:** `device/ntfs/build.sh` cross-compiles standalone low-level `lowntfs-3g` (Tuxera NTFS-3G 2022.10.3 + internal `libfuse-lite`, installed as `ntfs-3g`) with zig 0.16.0.
 - **Checking the builder (macOS):** `builder/tests/verify.sh <XDJ-RX_v221.zip> <GPL part .00 zip>` runs the
   builder's code on Pioneer's files outside the browser. It compares the outputs with the published checksums.
 
 ## Credits
 
 - [pako](https://github.com/nodeca/pako) 2.1.0 (MIT and Zlib licence) for gzip in the browser.
+- [Djpd66/xdj-rx-tools](https://github.com/Djpd66/xdj-rx-tools) (GPL-2.0-or-later) for firmware 2.21 hook research and feature techniques.
+- [dr_flac](https://github.com/mackron/dr_libs) (Public Domain / MIT-0) for FLAC decoding.
+- [relan/exfat](https://github.com/relan/exfat) 1.4.0 (GPL-2.0-or-later) and [libfuse](https://github.com/libfuse/libfuse) 2.9.9 (LGPL-2.1) for userspace exFAT support.
+- [NTFS-3G](https://github.com/tuxera/ntfs-3g) 2022.10.3 (GPL-2.0-or-later) for userspace NTFS support.
+- [Dropbear](https://matt.ucc.asn.au/dropbear/dropbear.html) (MIT licence) for lightweight SSH + embedded SFTP v3.
 - [xdj-rx-tools](https://github.com/thomas-alrek/xdj-rx-tools) for inspiration.

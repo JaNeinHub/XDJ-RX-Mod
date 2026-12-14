@@ -71,9 +71,16 @@ WHAT THE MOD ADDS (all in UTILITY)
   In both split modes the CUE/MASTER knob has no effect.
 - MASTER LEVEL DISPLAY: PRE / POST MASTER LEVEL. PRE shows the mix before the master knob (A&H style).
 - MASTER MONO, BOOTH MONO: NO / YES.
-- DISPLAY REFRESH: 20 FPS (ORIGINAL) / 30 FPS.
-- WAVEFORM COLOR: BLUE (ORIGINAL) / RGB / 3-BAND. Needs tracks analysed and exported by rekordbox with
-  colour waveform data; other tracks stay blue.
+- DISPLAY REFRESH: 20 FPS (ORIGINAL) / 30 FPS (default) / 60 FPS. Automatically scales UI timers to real
+  wall-clock time at 30/60 FPS so animations and blinking keep their original speed.
+- SCREEN SYNC: OFF (default) / 1.5 MS / 3.0 MS / 4.5 MS / 6.0 MS. Aligns framebuffer copies ahead of VSync
+  on Core 0 to reduce or eliminate horizontal waveform tearing at 30/60 FPS.
+- WAVEFORM COLOR: BLUE (ORIGINAL) / RGB / 3-BAND / DENON STYLE. Needs tracks analysed and exported by
+  rekordbox with colour waveform data; other tracks stay blue. DENON STYLE uses the Denon Engine OS /
+  Prime 4 palette (electric blue bass, emerald green mids, crisp white highs) on both .2EX 3-band and
+  .EXT RGB tracks.
+- WAVEFORM BRIGHT: NORMAL (default) / DIM. Club night-mode waveform dimming (~56% brightness) across
+  all colour modes (BLUE, RGB, 3-BAND, DENON STYLE) on both detail and overview waveforms.
 - WAVEFORM SCROLL: ORIGINAL / SMOOTH.
 - BEAT JUMP A, BEAT JUMP B: 1, 2, 4, 8, 16, 32 BEATS. Press SHIFT + AUTO BEAT LOOP to switch the pads to
   beat jump (back A, forward A, back B, forward B); AUTO BEAT LOOP flashes while it's on. Needs tracks
@@ -81,6 +88,50 @@ WHAT THE MOD ADDS (all in UTILITY)
   blue has no beat jump. Inside an active loop, a jump stays inside the loop.
 - JOG LIGHT: TOUCH / ON AIR. ON AIR lights the jog ring while the channel's fader and the crossfader
   are open (no touch feedback then).
+- FLAC / HI-RES WAV: OFF / ON (default ON). Enables FLAC playback (with Vorbis tags and folder listing)
+  plus Hi-Res WAV (PCM 16/24/32-bit, IEEE float 32/64-bit, 8-192 kHz with windowed-sinc decimation).
+- KEY DISPLAY: CLASSIC / CAMELOT (default CLASSIC). Shows keys in Camelot notation (1A-12B) on decks,
+  track info, browser KEY lists, sorting and harmonic matching.
+- HOT CUE COLORS: OFF / ON (default ON). Renders Hot Cues A-H in their rekordbox colours on both the
+  detail and overview waveforms.
+- CUE COUNTDOWN: OFF (default) / ON. Shows a live bars/beats countdown HUD badge (e.g. > 4.2B) in the
+  top-right of the detail waveform counting down to the next upcoming Memory or Hot Cue.
+- HOT CUE E-H: OFF / ON (default OFF). Hold SHIFT + Hot Cue pads A-D to trigger Hot Cues E, F, G, H
+  (works with Slip mode too).
+- HOT CUE LOOPS: OFF (default) / ON. Activates stored Hot Loops (start + end loop region) when pressing
+  Hot Cue pads A-D (and E-H when HOT CUE E-H is enabled).
+- FOLDER CONTENTS: HIDDEN / SHOW (default SHOW). Shows the rekordbox Contents directory in [FOLDER] view.
+- EXFAT USB: OFF / ON (default OFF). Auto-mounts exFAT USB sticks in userspace via bundled mount.exfat-fuse
+  (zero rootfs edits, pinned to Core 0 at nice 19, safely detaches stale mounts if hot-pulled).
+- NTFS USB: OFF (default) / ON (READ-ONLY) / ON (READ-WRITE). Auto-mounts NTFS USB sticks in userspace via
+  bundled low-level lowntfs-3g (installed as ntfs-3g; zero rootfs edits, lower RAM, pinned to Core 0 at
+  nice 19). Read-Only protects the filesystem on sudden unplug; Read-Write automatically falls back to
+  Read-Only if a Windows drive is dirty/hibernated.
+  Note: firmware update mode itself still requires a FAT32 + MBR stick.
+- VIRTUAL DJ USB: OFF (default) / ON. Read-only on-the-fly converter for Virtual DJ USB sticks
+  (VirtualDJ/database.xml + M3U/M3U8 playlists, BPM, beatgrids & cues) into /tmp/xdjlib in RAM.
+- ENGINE DJ USB: OFF (default) / ON. Read-only on-the-fly converter for Denon Engine DJ / Prime USB
+  sticks (Engine Library/Database2/m.db: tracks, playlists, BPM, beatgrids, cues, loops & overview
+  waveforms) into /tmp/xdjlib in RAM.
+- RB PLUS USB: OFF (default) / ON. Read-only on-the-fly converter for rekordbox 6.8+/7 Device Library
+  Plus / OneLibrary USB drives (PIONEER/rekordbox/exportLibrary.db) into export.pdb in RAM while reusing
+  the stick's existing USBANLZ files. Zero bytes are ever written to the USB library stick.
+- SAVE PLAYLIST: OFF (default) / ON PENDRIVE / ON CONSOLE WEBGUI. Logs tracks played (>= 20s or >= 10s
+  On-Air) with timestamp, Deck and BPM to a writable USB stick (xdjmod-playlist.txt) or to the console
+  for Web Console download.
+- PLAYLIST HISTORY: 10 / 50 / 100 (default) / 200 / 500. Sets the saved/exported play history limit;
+  synced live between the XDJ-RX UTILITY menu and the Web Console.
+- WEB CONSOLE: OFF (default) / ON. Lightweight LAN booth dashboard at http://<IP>:8080 (Core 0, nice 19):
+  live Deck 1 & 2 Now Playing + OBS text endpoint (/api/nowplaying.txt), Play History table & TXT/CSV
+  download, live History Limit & Save Mode sync, Settings Backup/Restore, and Virtual Library status.
+- SSH SERVER: OFF / ON. Starts an ultra-minimal Dropbear SSH + embedded SFTP v3 server on TCP port 22
+  over Ethernet (eth0), pinned to Core 0 at lowest priority (nice 19). Shows the current IPv4 address
+  when ON. Disabled by default; no default PIN is shipped.
+- SSH ROOT PIN: Manage the 4-digit root SSH/SFTP PIN without a keyboard:
+  - NEW RANDOM PIN: generates a random 4-digit PIN and displays it on screen.
+  - ENTER PIN: 0..9: enter a custom 4-digit PIN one digit at a time using the Browse knob (CLEAR PIN DRAFT
+    resets an incomplete entry).
+  Connect with: ssh root@<IP>  or  sftp root@<IP>  (using the 4-digit PIN as the root password).
 All settings survive switching off.
 
 

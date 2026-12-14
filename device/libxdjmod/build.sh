@@ -15,11 +15,20 @@ v=$("$ZIG" version)
 
 "$ZIG" cc \
 	-target arm-linux-gnueabi.2.13 -mcpu=cortex_a9 -mfpu=neon -mfloat-abi=softfp \
-	-O2 -fPIC -shared -fvisibility=hidden -fno-sanitize=all \
+	-mthumb -Oz -fPIC -fvisibility=hidden -fno-sanitize=all \
+	-ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables \
+	-Wall -Wextra -Werror -Wno-unused-parameter \
+	-c -o "$OUT/flac_codec.o" "$HERE/flac_codec.c"
+
+"$ZIG" cc \
+	-target arm-linux-gnueabi.2.13 -mcpu=cortex_a9 -mfpu=neon -mfloat-abi=softfp \
+	-marm -O2 -fPIC -shared -fvisibility=hidden -fno-sanitize=all \
+	-ffunction-sections -fdata-sections \
 	-fno-builtin-memcmp -fno-builtin-bcmp \
 	-Wall -Wextra -Werror -Wno-unused-parameter \
-	-Wl,-z,lazy -Wl,-soname,libxdjmod.so -s \
-	-o "$OUT/libxdjmod.so" "$HERE/xdjmod.c" -ldl -lpthread -lm
+	-Wl,--gc-sections -Wl,-z,lazy -Wl,-soname,libxdjmod.so -s \
+	-o "$OUT/libxdjmod.so" "$HERE/xdjmod.c" "$OUT/flac_codec.o" -ldl -lpthread -lm
+rm -f "$OUT/flac_codec.o"
 
 md5sum_() { if command -v md5 >/dev/null; then md5 -q "$1"; else md5sum "$1" | cut -d' ' -f1; fi; }
 got=$(md5sum_ "$OUT/libxdjmod.so")

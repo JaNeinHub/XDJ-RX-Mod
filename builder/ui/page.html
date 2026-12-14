@@ -22,6 +22,135 @@
 	own risk.</p>
 </header>
 
+<section aria-labelledby="s0">
+	<h2 id="s0">What {{NAME}} adds</h2>
+	<p>All settings live inside the console's <strong>UTILITY</strong> menu, survive power off, and run alongside
+	Pioneer's original 2.21 software.</p>
+	<div class="card features-card">
+		<table class="features">
+			<thead>
+				<tr><th>UTILITY setting</th><th>Options &amp; what it does</th></tr>
+			</thead>
+			<tbody>
+				<tr>
+					<td><code>CUE MODE</code></td>
+					<td><strong>NORMAL / SPLIT / SPLIT STEREO</strong> — Pioneer split cue or Allen &amp; Heath Xone:PX5-style split stereo (stereo master when nothing is cued; cue left, master right when cued).</td>
+				</tr>
+				<tr>
+					<td><code>MASTER LEVEL DISPLAY</code></td>
+					<td><strong>PRE / POST MASTER LEVEL</strong> — meter the mix before or after the master knob.</td>
+				</tr>
+				<tr>
+					<td><code>MASTER MONO</code>, <code>BOOTH MONO</code></td>
+					<td><strong>NO / YES</strong> — smooth mono summing for Master and Booth outputs.</td>
+				</tr>
+				<tr>
+					<td><code>DISPLAY REFRESH</code></td>
+					<td><strong>20 FPS (ORIGINAL) / 30 FPS (default) / 60 FPS</strong> — higher refresh rate for the main screen, with real-time UI timer scaling so animations and blinking keep their original wall-clock speed.</td>
+				</tr>
+				<tr>
+					<td><code>SCREEN SYNC</code></td>
+					<td><strong>OFF (default) / 1.5 MS / 3.0 MS / 4.5 MS / 6.0 MS</strong> — aligns framebuffer copies ahead of the panel's VSync refresh on Core 0 to eliminate horizontal waveform tearing at 30/60 FPS.</td>
+				</tr>
+				<tr>
+					<td><code>WAVEFORM COLOR</code></td>
+					<td><strong>BLUE (ORIGINAL) / RGB / 3-BAND / DENON STYLE</strong> — colour waveforms and overviews for tracks analysed in rekordbox, including the <strong>Denon Engine OS / Prime 4</strong> tri-band palette (electric blue bass, emerald green mids, crisp white highs — works with both <code>.2EX</code> 3-band and <code>.EXT</code> RGB files).</td>
+				</tr>
+				<tr>
+					<td><code>WAVEFORM BRIGHT</code></td>
+					<td><strong>NORMAL (default) / DIM</strong> — club night-mode waveform dimming (~56% brightness) across all colour modes (<code>BLUE</code>, <code>RGB</code>, <code>3-BAND</code>, <code>DENON STYLE</code>) on both detail and overview strips.</td>
+				</tr>
+				<tr>
+					<td><code>WAVEFORM SCROLL</code></td>
+					<td><strong>ORIGINAL / SMOOTH</strong> — smoother scrolling waveform motion.</td>
+				</tr>
+				<tr>
+					<td><code>BEAT JUMP A</code>, <code>BEAT JUMP B</code></td>
+					<td><strong>1 to 32 BEATS</strong> — press <code>SHIFT + AUTO BEAT LOOP</code> to switch pads to beat jump (stays inside active loops).</td>
+				</tr>
+				<tr>
+					<td><code>JOG LIGHT</code></td>
+					<td><strong>TOUCH / ON AIR</strong> — lights the jog ring whenever the channel fader and crossfader are open.</td>
+				</tr>
+				<tr>
+					<td><code>FLAC / HI-RES WAV</code></td>
+					<td><strong>OFF / ON</strong> — plays <strong>FLAC</strong> (with Vorbis metadata &amp; folder browsing) and <strong>Hi-Res WAV</strong> (PCM 16/24/32-bit, IEEE float 32/64-bit, 8–192 kHz with windowed-sinc 2:1 / 4:1 downsampling to 44.1/48 kHz).</td>
+				</tr>
+				<tr>
+					<td><code>KEY DISPLAY</code></td>
+					<td><strong>CLASSIC / CAMELOT</strong> — switches track keys across decks, track info, browser lists, sorting and harmonic matching between Classic notation and Camelot (<code>1A</code>–<code>12B</code>).</td>
+				</tr>
+				<tr>
+					<td><code>HOT CUE COLORS</code></td>
+					<td><strong>OFF / ON</strong> — draws Hot Cues A–H on detail and overview waveforms in their original rekordbox colours (reads <code>PCO2</code> cue data).</td>
+				</tr>
+				<tr>
+					<td><code>CUE COUNTDOWN</code></td>
+					<td><strong>OFF (default) / ON</strong> — displays a live bars/beats countdown badge (e.g. <code>&gt; 4.2B</code>, colour-coded cyan / amber / red) in the top-right corner of the detail waveform counting down to the next upcoming Memory or Hot Cue.</td>
+				</tr>
+				<tr>
+					<td><code>HOT CUE E-H</code></td>
+					<td><strong>OFF / ON</strong> — hold <code>SHIFT</code> + Hot Cue pads A–D to trigger Hot Cues <strong>E, F, G, H</strong> (supports Slip mode; pads remain normal when off).</td>
+				</tr>
+				<tr>
+					<td><code>HOT CUE LOOPS</code></td>
+					<td><strong>OFF (default) / ON</strong> — activates stored Hot Loops (start + end loop region) when pressing Hot Cue pads A–D (and E–H when <code>HOT CUE E-H</code> is enabled).</td>
+				</tr>
+				<tr>
+					<td><code>FOLDER CONTENTS</code></td>
+					<td><strong>HIDDEN / SHOW</strong> — makes the rekordbox <code>Contents</code> directory visible directly in <code>[FOLDER]</code> view on USB drives.</td>
+				</tr>
+				<tr>
+					<td><code>EXFAT USB</code></td>
+					<td><strong>OFF / ON</strong> — automatically mounts <strong>exFAT</strong> USB sticks in userspace via bundled <code>mount.exfat-fuse</code> (using the stock kernel's <code>fuse.ko</code>, zero rootfs edits) and cleanly detaches stale mounts on unplug.</td>
+				</tr>
+				<tr>
+					<td><code>NTFS USB</code></td>
+					<td><strong>OFF (default) / ON (READ-ONLY) / ON (READ-WRITE)</strong> — automatically mounts <strong>NTFS</strong> USB drives in userspace via bundled low-level <code>lowntfs-3g</code> (zero rootfs edits, no <code>libpthread</code>, lower RAM, pinned to Core 0 at <code>nice 19</code>). Read-Only protects the filesystem on sudden unplug; Read-Write automatically falls back to Read-Only if a Windows drive is dirty or hibernated so tracks still play.</td>
+				</tr>
+				<tr>
+					<td><code>VIRTUAL DJ USB</code></td>
+					<td><strong>OFF (default) / ON</strong> — read-only on-the-fly converter for <strong>Virtual DJ</strong> USB sticks (<code>VirtualDJ/database.xml</code> + <code>.m3u/.m3u8</code> playlists, BPM, beatgrids &amp; cues) into a virtual rekordbox database in RAM (<code>/tmp/xdjlib</code>) without writing a single byte to the USB stick.</td>
+				</tr>
+				<tr>
+					<td><code>ENGINE DJ USB</code></td>
+					<td><strong>OFF (default) / ON</strong> — read-only on-the-fly converter for <strong>Denon Engine DJ / Prime</strong> USB sticks (<code>Engine Library/Database2/m.db</code>: tracks, playlists, BPM, beatgrids, hot cues, loops &amp; overview waveforms) into RAM with zero writes to the USB drive.</td>
+				</tr>
+				<tr>
+					<td><code>RB PLUS USB</code></td>
+					<td><strong>OFF (default) / ON</strong> — read-only on-the-fly converter for modern <strong>rekordbox 6.8+ / 7 Device Library Plus (OneLibrary)</strong> USB drives (<code>PIONEER/rekordbox/exportLibrary.db</code>, SQLCipher 4 decrypted locally on Core 0) into <code>export.pdb</code> in RAM while reusing the stick's existing <code>USBANLZ</code> analysis files.</td>
+				</tr>
+				<tr>
+					<td><code>SAVE PLAYLIST</code></td>
+					<td><strong>OFF (default) / ON PENDRIVE / ON CONSOLE WEBGUI</strong> — automatically logs every track played (&ge; 20 s or &ge; 10 s On-Air) with timestamp, Deck and BPM to a writable USB stick (<code>xdjmod-playlist.txt</code>, safely skipping read-only mounts) or persistently to the console for Web Console export.</td>
+				</tr>
+				<tr>
+					<td><code>PLAYLIST HISTORY</code></td>
+					<td><strong>10 / 50 / 100 (default) / 200 / 500</strong> — sets how many recent played tracks are kept and exported; stays synced live between the XDJ-RX UTILITY menu and the Web Console dropdown.</td>
+				</tr>
+				<tr>
+					<td><code>WEB CONSOLE</code></td>
+					<td><strong>OFF (default) / ON</strong> — lightweight LAN booth dashboard over Ethernet (<code>http://&lt;IP&gt;:8080</code>, Core 0, <code>nice 19</code>): live Deck 1 &amp; 2 Now Playing + OBS text endpoint (<code>/api/nowplaying.txt</code>), Play History viewer &amp; <code>.TXT</code>/<code>.CSV</code> download, live History Limit &amp; Save Mode sync, Settings Backup/Restore, and Virtual Library status.</td>
+				</tr>
+				<tr>
+					<td><code>SSH SERVER</code></td>
+					<td><strong>OFF / ON</strong> — ultra-lightweight combined <strong>Dropbear SSH + embedded SFTP v3</strong> server (~51 KB compressed) over Ethernet (<code>eth0</code>, port 22). Displays the console's IPv4 address when enabled, starts off by default, and runs pinned to CPU Core 0 at lowest priority (<code>nice 19</code>) so audio is never affected.</td>
+				</tr>
+				<tr>
+					<td><code>SSH ROOT PIN</code></td>
+					<td><strong>4-digit root PIN</strong> — generate a random 4-digit PIN (<code>NEW RANDOM PIN</code>) or enter a custom 4-digit PIN via the Browse knob (<code>ENTER PIN: 0..9</code>). Stored as a salted SHA-256 hash; connect with <code>ssh root@&lt;IP&gt;</code> or <code>sftp root@&lt;IP&gt;</code>.</td>
+				</tr>
+			</tbody>
+		</table>
+	</div>
+	<p class="hint"><strong>Built-in safety &amp; club stability:</strong> Only the app archive (<code>pioneer.tar.gz</code>) is
+	modified — never the bootloader, kernel or rootfs. Every runtime hook verifies exact 2.21 machine instructions before
+	activating, background tasks (SSH, Web Console, exFAT/NTFS watcher, <code>xdjlibconv</code> virtual library converter)
+	run pinned to CPU Core 0 at lowest priority (<code>nice 19</code>) with zero writes to DJ library USB drives,
+	Safe start automatically boots pure stock Pioneer if a start hangs or is powered off within 60 s, and
+	<strong>Restore R1</strong> returns the unit to stock 2.21 at any time.</p>
+</section>
+
 <section aria-labelledby="s1">
 	<h2 id="s1"><span class="num">1</span> Download two files from Pioneer</h2>
 	<div class="cards">
@@ -142,15 +271,20 @@
 		(<code>connect-src 'none'</code>, in its source) forbids every network connection, and it works with Wi-Fi off.</li>
 		<li>It checks that they're exactly Pioneer's files, by checksum, and takes the update key from Pioneer's GPL
 		package. The key stays in this tab's memory and is never shown or saved.</li>
-		<li>It adds the mod (one library and one changed start line) to Pioneer's app archive. The result is checked
-		against the archive that was tested on real hardware, byte for byte, so it can't build anything else.</li>
+		<li>It adds the mod (<code>libxdjmod.so</code>, the combined Dropbear SSH + SFTP v3 binary, <code>mount.exfat-fuse</code>
+		for exFAT USB support, low-level <code>lowntfs-3g</code> installed as <code>ntfs-3g</code> for NTFS USB support,
+		<code>xdjlibconv</code> (~26 KB compressed) for Virtual DJ / Engine DJ / rekordbox Plus virtual libraries, and one changed start line)
+		to Pioneer's app archive, verifying every embedded binary by checksum and enforcing the boot loader's 3 MB archive limit.</li>
 		<li>It builds the files the XDJ-RX's own update mode reads. The install and R1 write only the app area of the
 		XDJ-RX: never the boot loader, the system or the update mode itself. R2 is Pioneer's full firmware update and
 		rewrites the system too, as any official update does.</li>
-		<li>A file that differs from the published build is not offered for saving.</li>
+		<li>Install works directly over stock Pioneer 2.21 or an earlier XDJRX-MOD 1.0 install; R1 and R2 are verified
+		against their published checksums.</li>
 	</ul>
-	<p class="hint">{{SOURCE}} Licence: GPL-3.0. Uses pako 2.1.0 (MIT and Zlib licence, below). Pioneer DJ, XDJ-RX and rekordbox are
-	trademarks of their owners and are named here only to describe compatibility.</p>
+	<p class="hint">{{SOURCE}} Licence: GPL-3.0. Uses pako 2.1.0 (MIT/Zlib), Dropbear (MIT), dr_flac (Public Domain/MIT-0),
+	relan/exfat 1.4.0 (GPL-2.0-or-later), libfuse 2.9.9 (LGPL-2.1), Tuxera NTFS-3G 2022.10.3 (GPL-2.0-or-later), and
+	techniques from Djpd66/xdj-rx-tools (GPL-2.0-or-later). Pioneer DJ, XDJ-RX and rekordbox are trademarks of their owners
+	and are named here only to describe compatibility.</p>
 	<details class="licence"><summary>pako licence (MIT and Zlib)</summary><pre>{{PAKO_LICENSE}}</pre></details>
 </section>
 <footer>{{NAME}} · builder page {{PAGE_VERSION}} · {{BUILD_ID}}</footer>

@@ -122,10 +122,17 @@ details summary { cursor: pointer; list-style-position: inside; }
 }
 .plain { padding-left: 22px; }
 .plain li { margin: 4px 0; }
+.features-card { padding: 6px 18px; overflow-x: auto; }
+.features { width: 100%; border-collapse: collapse; font-size: 15px; }
+.features th, .features td { text-align: left; vertical-align: top; padding: 10px 8px; border-bottom: 1px solid var(--line); }
+.features th { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+.features tr:last-child td { border-bottom: 0; }
+.features td:first-child { white-space: nowrap; width: 1%; padding-right: 16px; }
 footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 14px; }
 @media (max-width: 520px) {
 	h1 { font-size: 28px; }
 	.lead { font-size: 17px; }
 	.status li { grid-template-columns: 14px 1fr; }
 	.status .msg { grid-column: 2; text-align: left; }
+	.features td:first-child { white-space: normal; }
 }
