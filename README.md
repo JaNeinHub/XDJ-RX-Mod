@@ -1,4 +1,4 @@
-# XDJRX-MOD
+# XDJRX-MOD 1.1 (Fork)
 
 An unofficial software mod for the **Pioneer DJ XDJ-RX** (the first model, firmware 2.21). It adds new settings to
 the UTILITY menu: split cue modes, colour waveforms, beat jump, mono outputs and more. Pioneer's own software keeps
@@ -67,7 +67,7 @@ enough: the XDJ-RX's update mode doesn't recognise a FAT32 stick with a GPT part
 1. Copy `install/XDJRX.UPD` to the top level of the stick.
 2. Switch the XDJ-RX off and plug the stick into the DECK 1 USB port.
 3. Hold **DECK 1 USB STOP** and **DECK 1 RELOOP/EXIT**, and switch on. Keep holding until the update screen appears.
-4. Wait for "XDJRX-MOD 1.0 installed." (about a minute), switch off, remove the stick, switch on.
+4. Wait for "XDJRX-MOD 1.1 installed." (about a minute), switch off, remove the stick, switch on.
 
 Don't switch off while it's writing.
 
@@ -130,8 +130,7 @@ Never attach firmware files, keys or music.
 
 ## Credits
 
-- [pako](https://github.com/nodeca/pako) 2.1.0 (MIT and Zlib licence) for gzip in the browser.
-- [Djpd66/xdj-rx-tools](https://github.com/Djpd66/xdj-rx-tools) (GPL-2.0-or-later) for firmware 2.21 hook research and feature techniques.
+- [pako](https://github.com/nodeca/pako) 2.1.1 (MIT and Zlib licence) for gzip in the browser.
 - [dr_flac](https://github.com/mackron/dr_libs) (Public Domain / MIT-0) for FLAC decoding.
 - [relan/exfat](https://github.com/relan/exfat) 1.4.0 (GPL-2.0-or-later) and [libfuse](https://github.com/libfuse/libfuse) 2.9.9 (LGPL-2.1) for userspace exFAT support.
 - [NTFS-3G](https://github.com/tuxera/ntfs-3g) 2022.10.3 (GPL-2.0-or-later) for userspace NTFS support.
