@@ -183,8 +183,8 @@ Klasy RTTI: `playengine::Player` (`0x37ab68`, vtable slot 0/1/2 → `0x6e508`, `
 | `0x1f8518` | rysowanie overview-waveform | rbp-binary-internals |
 | `0x1caf58` | `WAVE_SITE` — patch waveformu | device/libxdjmod/xdjmod_core.h |
 | `0x59ec8` | `WAVE_CAVE` — jaskinia kodu waveformu | device/libxdjmod/xdjmod_core.h |
-| `0x291ed0` | `s_primary->SetColor(...)` — rysowanie DirectFB | nasza analiza (string) |
-| `0x292130` | `s_primary->FillRectangle(...)` — rysowanie DirectFB | nasza analiza (string) |
+| `0x291ed0` | funkcja odwołująca się do `s_primary->SetColor(...)` (rysowanie DirectFB) | nasza analiza (string ref) |
+| `0x292130` | funkcja odwołująca się do `s_primary->FillRectangle(...)` (rysowanie DirectFB) | nasza analiza (string ref) |
 | `0x245098` | duża funkcja UI odwołująca się do `ScreenSaverManager` (rola dokładna niepotwierdzona) | nasza analiza (string) |
 | `0x2901dc`, `0x290250`, `0x28f820`, `0x20fb1c` | funkcje vtable `ui::ScreenSaverManager` | RTTI |
 | `0x20fb14`, `0x2112c4`, `0x2112cc`, `0x211338`, `0x211340` | funkcje `uif::IScreenSaverManager` | RTTI |
@@ -249,7 +249,7 @@ Legenda: **DONE** = już w tym modzie; **EASY/MEDIUM/HARD** = trudność przy zn
 | 14 | Key Shift ±12 | **HARD** | Brak `KEY SHIFT`/`KEYLOCK`; jest tylko `BeatEffectPitch` (`0x380e70`) i tempo. Wymaga własnego DSP time-stretch/pitch-shift. |
 | 15 | Fast NEON Analysis | **PARTIAL/NO** | Jest `dsp::BpmWaveDetectManager` (`0x374af0`, vfuncs `0x42240`, `0x42250`, `0x423e0`, `0x423f0`, `0x42f7c`), ale podmiana algorytmu wymaga dekompilacji środka; brak gotowych adresów funkcji analizatora w dokumentacji. |
 | 16 | Browse filters | **MEDIUM/HARD** | `ui::UsbBrowser` (`0x423fac`), `ui::InfoBrowser` (`0x426b4c`), baza `db::`, key DB `0x1128c8`/`0x1134bc`. Filtrowanie listy wymaga wejścia w builder listy. |
-| 17 | Played marker | **MEDIUM** | Natywna historia: `ui::HistoryRegisterer` (`0x2305d4`…), `HISTORY_RBM.DAT` (`0x428680`), `djdbHistory`/`djdbSongHistory`. Znacznik w BROWSE wymaga renderera wiersza; nasz Web Console już loguje historię. |
+| 17 | Played marker | **MEDIUM** | Natywna historia: `ui::HistoryRegisterer` (`0x2305d4`…), `HISTORY_RBM.DAT` (`0x428678`), `djdbHistory`/`djdbSongHistory`. Znacznik w BROWSE wymaga renderera wiersza; nasz Web Console już loguje historię. |
 | 18 | Quick tag list / M3U8 | **PARTIAL / DONE (eksport)** | Nasz Web Console: **Download .M3U8** (ścieżki względem roota USB, tylko sesja). Natywna historia w `rbp` może być źródłem. „Tag while playing" wymaga UI BROWSE. |
 | 19 | Pro DJ Link / Ableton / StageLinQ | **MEDIUM (Link) / HARD (Ableton)** | Pro DJ Link jest natywny: `network::ProDjLink` (`0x42c3b0`), `NetworkManager` (`0x42c11c`), mapowanie stanów `0x4b238`. Ableton Link / StageLinQ / OSC — brak. |
 | 20 | LAN drive SMB/WebDAV | **NO** | Brak stringów/klas SMB/WebDAV; nie ma klienta w `rbp`. |
