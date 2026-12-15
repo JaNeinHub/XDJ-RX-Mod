@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Web Console: **Download .M3U8** of the play history. Paths are relative to the USB stick root, so the
+  playlist works when saved next to the stick's `PIONEER` folder. Entries logged before this build (or
+  restored from the console history file) have no path and are skipped.
 - UTILITY: **CLUB LIMITER** (OFF / SAFE). A 25 Hz subsonic/DC high-pass and a soft sample-peak
   limiter on the master output, applied in the existing ALSA write hook. It protects a club system
   from overload after heavy EQ/gain boosts; it is a safety net, not an oversampled true-peak limiter.

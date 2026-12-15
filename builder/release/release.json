@@ -1,7 +1,7 @@
 {
   "name": "XDJRX-MOD 1.0",
-  "pageVersion": "1.0.6",
-  "title": "stock rbp 2.21 + libxdjmod + SSH/SFTP + exFAT/NTFS + VDJ/Engine/RB+ + Web Console + Club Limiter",
+  "pageVersion": "1.0.7",
+  "title": "stock rbp 2.21 + libxdjmod + SSH/SFTP + exFAT/NTFS + VDJ/Engine/RB+ + Web Console + Club Limiter + M3U8",
   "libName": "libxdjmod.so + Dropbear SSH/SFTP + exFAT/NTFS + xdjlibconv",
   "testedAs": "custom full build",
   "date": {
@@ -14,8 +14,8 @@
   },
   "zipName": "XDJRX-MOD-1.0-files.zip",
   "lib": {
-    "size": 237252,
-    "md5": "3aacba4ff26b97b18cc85cd33bcc0a96"
+    "size": 238436,
+    "md5": "ca0b52f2a6028d8fd40ab1b9053b0f22"
   },
   "dropbear": {
     "size": 99448,

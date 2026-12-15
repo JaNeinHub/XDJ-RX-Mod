@@ -126,7 +126,7 @@ WHAT THE MOD ADDS (all in UTILITY)
 - PLAYLIST HISTORY: 10 / 50 / 100 (default) / 200 / 500. Sets the saved/exported play history limit;
   synced live between the XDJ-RX UTILITY menu and the Web Console.
 - WEB CONSOLE: OFF (default) / ON. Lightweight LAN booth dashboard at http://<IP>:8080 (Core 0, nice 19):
-  live Deck 1 & 2 Now Playing + OBS text endpoint (/api/nowplaying.txt), Play History table & TXT/CSV
+  live Deck 1 & 2 Now Playing + OBS text endpoint (/api/nowplaying.txt), Play History table & TXT/CSV/M3U8
   download, live History Limit & Save Mode sync, Settings Backup/Restore, and Virtual Library status.
 - SSH SERVER: OFF / ON. Starts an ultra-minimal Dropbear SSH + embedded SFTP v3 server on TCP port 22
   over Ethernet (eth0), pinned to Core 0 at lowest priority (nice 19). Shows the current IPv4 address

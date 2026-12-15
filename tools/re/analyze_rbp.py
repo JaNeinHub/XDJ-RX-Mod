@@ -55,7 +55,6 @@ KNOWN_FUNCTIONS = {
     0x282630: ("boot-key handler", "first-frame boot keys / factory reset / test-mode entry", "rbp-binary-internals"),
     0x23b5e8: ("ui::TestMode ctor", "test-mode constructor and config-switch handler", "rbp-binary-internals"),
     0x2404ac: ("ui::SwitchTestMode", "SW TEST page (switch/fader oracle)", "rbp-binary-internals"),
-    0x283678: ("POWER key decoder", "panel POWER key (0x8001) decoder", "rbp-binary-internals"),
     0x21a4ac: ("ui::PanelComController ctor", "panel communication controller constructor", "rbp-binary-internals"),
     0x21a350: ("PanelComController slot 2", "standby flag / LED clear TX", "rbp-binary-internals"),
     0x26ae7c: ("center/mixer dispatcher", "panel center/mixer code dispatcher", "rbp-binary-internals"),
@@ -149,6 +148,10 @@ KNOWN_SITES = {
     0x3a24f0: ("re-analysis marker", "'DBC_ReAnalysisEnd'", "our analysis"),
 }
 
+# Candidate starts that are not functions: 0x284d44 is the literal/instruction word immediately before the
+# documented Base::setBinaryData prologue at 0x284d48; it flows into that push and is not a function.
+DROP_STARTS = {0x284d44}
+
 KEY_TERMS = (
     'BPM', 'TEMPO', 'KEY', 'CAMELOT', 'PHASE', 'BEAT', 'THEME', 'COLOR', 'COLOUR', 'SKIN',
     'GATE', 'LOAD', 'LOOP', 'ANALY', 'GRID', 'LINK', 'STAGELINQ', 'ABLETON', 'OSC',
@@ -238,6 +241,7 @@ def main():
     # A documented start that the splitter merged into its predecessor still belongs in the list.
     for a in KNOWN_FUNCTIONS:
         starts.add(a)
+    starts -= DROP_STARTS
     # Keep only real code addresses, drop a section end used as a sentinel.
     def sec_of(va):
         for s in execs.values():

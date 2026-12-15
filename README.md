@@ -31,6 +31,7 @@ All settings are in **UTILITY** and are kept when you switch off.
 | EXFAT USB | OFF / ON (userspace `mount.exfat-fuse` auto-mount, zero rootfs edits) |
 | NTFS USB | OFF (default) / ON (READ-ONLY) / ON (READ-WRITE) (userspace low-level `lowntfs-3g`, zero rootfs edits) |
 | SSH SERVER | OFF / ON (combined Dropbear SSH + embedded SFTP v3 on port 22, displays `eth0` IP) |
+| WEB CONSOLE | OFF / ON (LAN dashboard: Now Playing, play history TXT/CSV/M3U8, settings backup) |
 | SSH ROOT PIN | 4-digit root PIN (random or custom via Browse knob) |
 
 - **SPLIT** is Pioneer's built-in split cue, always on: cue left, master right.
@@ -92,6 +93,15 @@ Don't switch off while it's writing.
   has no published checksum is marked "unverified".
 
 Don't share the built files. They contain Pioneer's firmware. Point people to this page instead.
+
+## Reverse engineering (rbp 2.21)
+
+`docs/re/` holds a complete static map of the XDJ-RX 2.21 `rbp`: 14,796 function starts, 497 RTTI
+classes, 3,303 virtual functions, every ASCII string and a full instruction-by-instruction
+disassembly, all tied to SHA-256 `4f62aa71…`. Start with
+[`docs/re/RBP_2.21_FEATURES.md`](docs/re/RBP_2.21_FEATURES.md);
+[`docs/re/README.md`](docs/re/README.md) explains how it was produced and how to reproduce it.
+The reports contain Pioneer-derived material: keep them out of public releases.
 
 ## Reporting a bug
 
