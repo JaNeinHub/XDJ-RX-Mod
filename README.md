@@ -1,59 +1,87 @@
 # XDJRX-MOD
 
 An unofficial software mod for the **Pioneer DJ XDJ-RX** (the first model, firmware 2.21). It adds new settings to
-the UTILITY menu: split cue modes, colour waveforms, faster loading, track preview, beat jump and more. Pioneer's own software keeps
-running unchanged; the mod works alongside it.
+the UTILITY menu: faster track loading, track preview, split cue in stereo, colour waveforms that line up when you
+beatmatch, beat jump and more. Pioneer's own software keeps running; the mod works alongside it.
+
+**Current version: 2.0** · [Download](https://github.com/JaNeinHub/XDJ-RX-Mod/releases) ·
+[What changed](CHANGELOG.md) · [2.0 in detail](UPDATE-2.0.md)
 
 > **Unofficial.** Not affiliated with, endorsed by or supported by Pioneer DJ or AlphaTheta. You install it at your
 > own risk. Licence: [GPL-3.0](LICENSE).
+
+## New in 2.0
+
+- **Faster loading:** tracks load about twice as fast and can be played at once. The hot cues follow in the
+  background.
+- **Track preview:** hold TAG TRACK in the browser to hear a track in the headphones without loading it.
+- **Better SPLIT STEREO:** the cue's real left channel and the master's real right channel instead of two mono sums, at
+  the level of the normal stereo sound, and without a click when you switch a cue on or off.
+- **Waveforms that line up:** the big waveform can follow the tempo slider, so beatmatched tracks show their beats
+  at the same distance.
+- **More to see:** the active loop in the small waveform, and a split waveform while SLIP is on.
+- **Smoother screen:** less tearing and fewer hitches, also while loading.
+- **Safer:** hold the rekordbox button while switching on to start without the mod.
+
+**Coming from 1.0?** Install 2.0 straight over it; your settings stay. SPLIT is now called SPLIT CUE, and WAVEFORM
+SCROLL is gone because 30 FPS always scrolls smoothly.
 
 ## What it adds
 
 All settings are in **UTILITY** and are kept when you switch off. After a first install the XDJ-RX behaves like
 Pioneer's software until you change a setting. The one exception is the track preview, which only reacts to holding
-TAG TRACK in the browser.
+TAG TRACK.
 
-| Setting | Options (**bold** = after a first install) |
-| --- | --- |
-| JOG LIGHT | **TOUCH** / ON AIR |
-| TRACK LOADING | **ORIGINAL** / FAST |
-| MASTER LEVEL DISPLAY | PRE / **POST** MASTER LEVEL |
-| MASTER MONO, BOOTH MONO | **NO** / YES |
-| CUE MODE | **NORMAL** / SPLIT CUE / SPLIT STEREO |
-| PREVIEW CUE LEVEL | OFF, −12 dB to +12 dB (**0 dB**) |
-| BEAT JUMP A, BEAT JUMP B | 1 to 32 beats, on the pads (SHIFT + AUTO BEAT LOOP) |
-| DISPLAY REFRESH | **20 FPS (original)** / 30 FPS |
-| WAVEFORM COLOR | **BLUE (original)** / RGB / 3-BAND |
-| WAVEFORM SCALE | **TRACK** / TEMPO |
-| OVERVIEW LOOP | **OFF** / SHOW |
-| SLIP WAVEFORM | **ORIGINAL** / SPLIT |
-| MOD VERSION | shows the installed version |
+The values in **bold** are set after a first install.
 
-- **TRACK LOADING FAST** loads tracks about twice as fast. You can play at once while the hot cues are prepared in
-  the background.
-- **Track preview:** hold **TAG TRACK** in the browser or the TAG LIST to hear the highlighted track in the
-  headphones, without loading it. Turn the browse knob while holding to skip. A short press still tags.
-- **SPLIT CUE** is Pioneer's built-in split cue, always on: cue left, master right, both in mono.
-- **SPLIT STEREO** works like an Allen & Heath Xone:PX5. With nothing cued you hear the master in stereo. When a
-  channel is cued, you hear the cue's left channel on the left and the master's right channel on the right.
-- **MASTER LEVEL DISPLAY PRE** shows the mix before the master knob (A&H style), so you see clipping even with the
-  master turned down: when listening only in headphones, or when recording. POST is Pioneer's meter.
-- **30 FPS** also scrolls the waveforms smoothly. Together with **WAVEFORM SCALE TEMPO** the scrolling is at its
-  smoothest.
-- **WAVEFORM SCALE TEMPO** makes the big waveform follow the tempo slider, so the beats of two beatmatched tracks
-  line up across the screen.
-- **SLIP WAVEFORM SPLIT** shows, while SLIP is on, where the track will go on (top half) and what you hear now
-  (bottom half).
+### Sound
 
-Limits:
+| Setting | Options | What it does |
+| --- | --- | --- |
+| CUE MODE | **NORMAL** / SPLIT CUE / SPLIT STEREO | **SPLIT CUE** is Pioneer's built-in split cue, always on: cue left, master right, both in mono. **SPLIT STEREO** works like an Allen & Heath Xone:PX5: with nothing cued you hear the master in stereo; with a channel cued, the cue's left channel is on the left and the master's right channel on the right. |
+| MASTER LEVEL DISPLAY | PRE / **POST** MASTER LEVEL | **PRE** shows the mix before the master knob, so you see clipping even with the master turned down, for example when recording. **POST** is Pioneer's meter. |
+| MASTER MONO, BOOTH MONO | **NO** / YES | Switches that output to mono. |
 
-- **Colour waveforms** and **beat jump** need tracks analysed and exported by rekordbox to a USB stick. A track that
-  stays blue has no beat jump.
+In both split modes, leave the headphones' MIX knob at the centre: towards MASTER it fades out the cue side, towards
+CUE the master side.
+
+### Tracks and pads
+
+| Setting | Options | What it does |
+| --- | --- | --- |
+| TRACK LOADING | **ORIGINAL** / FAST | **FAST** loads a track about twice as fast. You can play at once, and each pad lights when its hot cue is ready. |
+| PREVIEW CUE LEVEL | OFF, −12 dB to +12 dB (**0 dB**) | How loud the track preview is. At 0 dB it's as loud as a cued channel with TRIM at 12 o'clock. |
+| BEAT JUMP A, BEAT JUMP B | 1 to 32 beats (**1** and **4**) | The two jump sizes on the pads. |
+| JOG LIGHT | **TOUCH** / ON AIR | **ON AIR** lights the jog ring while the channel's fader and the crossfader are open. |
+
+- **Track preview:** in the browser or the TAG LIST, hold **TAG TRACK** to hear the highlighted track in the
+  headphones. Turn the browse knob while holding to skip, let go to stop. A short press still tags the track. The
+  preview never reaches MASTER or BOOTH.
+- **Beat jump:** press **SHIFT + AUTO BEAT LOOP** to switch the pads to back A, forward A, back B and forward B. AUTO
+  BEAT LOOP flashes while it's on. Inside an active loop, a jump stays inside the loop.
+
+### Display
+
+| Setting | Options | What it does |
+| --- | --- | --- |
+| DISPLAY REFRESH | **20 FPS (original)** / 30 FPS | **30 FPS** also scrolls the waveforms smoothly. |
+| WAVEFORM COLOR | **BLUE (original)** / RGB / 3-BAND | Colours for the big and the small waveforms. |
+| WAVEFORM SCALE | **TRACK** / TEMPO | **TEMPO** makes the big waveform follow the tempo slider, so the beats of two beatmatched tracks line up. |
+| OVERVIEW LOOP | **OFF** / SHOW | **SHOW** marks the active loop in the small waveform. |
+| SLIP WAVEFORM | **ORIGINAL** / SPLIT | **SPLIT** shows, while SLIP is on, where the track will go on (top half) and what you hear now (bottom half). |
+| MOD VERSION | | Shows the installed version. |
+
+**Tip:** for the smoothest and most exact waveforms, use 30 FPS together with WAVEFORM SCALE TEMPO.
+
+### Limits
+
+- **Colour waveforms, beat jump and the track preview** need tracks exported by rekordbox to a USB stick. A track
+  that stays blue has no beat jump.
 - **Over LINK** (rekordbox Export mode) tracks play as always, but the waveform stays blue, and there is no beat jump
   and no track preview. WAVEFORM SCALE and SLIP WAVEFORM work.
 - **With 30 FPS**, some things on the screen that run on a timer may run up to 1.5 times as fast.
 
-The full description of each setting is in `README-FIRST.txt`, which the builder puts next to your files.
+`README-FIRST.txt`, which the builder puts next to your files, has all of this for reading offline.
 
 ## How you get it
 
@@ -116,12 +144,11 @@ Don't share the built files. They contain Pioneer's firmware. Point people to th
 ## Reporting a bug
 
 Make a folder called `xdjmod-capture` at the top level of your music stick. While that folder exists, the mod
-writes a log (`hook.log`) into it: start-up, settings changes and errors. Without it, the mod writes nothing
-anywhere. Reproduce the problem, then open an
-issue with:
+writes a log (`hook.log`) into it: start-up, settings changes and errors. Without it, no log is written. Reproduce
+the problem, then open an [issue](https://github.com/JaNeinHub/XDJ-RX-Mod/issues) with:
 
 - `hook.log`;
-- your firmware version;
+- your firmware version and the MOD VERSION shown in UTILITY;
 - what you did and what happened.
 
 Never attach firmware files, keys or music.
@@ -133,7 +160,8 @@ Never attach firmware files, keys or music.
 | [`builder/`](builder/) | the web builder: its source, the build script and the tests |
 | [`device/`](device/) | what runs on the XDJ-RX: the library `libxdjmod.so` (C) and the updater script |
 | `LICENSE`, `NOTICE` | GPL-3.0, and what is not included |
-| `CHANGELOG.md` | releases |
+| [`CHANGELOG.md`](CHANGELOG.md) | what changed in each release |
+| [`UPDATE-2.0.md`](UPDATE-2.0.md) | 2.0 in detail: every change and the reasons behind it |
 
 ## Building from source
 
