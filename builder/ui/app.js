@@ -113,10 +113,14 @@
 			actions.appendChild(p);
 			return;
 		}
+		// R2 is Pioneer's full firmware, not the mod: saving it is confirmed first (a tester took it for the install)
+		const sure = () => key !== 'r2' || window.confirm('This is the emergency file R2: Pioneer\'s complete official ' +
+			'firmware, NOT the mod. Use it only if R1 didn\'t help.\n\nFor the mod, save the file under "Install ' +
+			XRM.assets.release.name + '" instead.\n\nSave R2 anyway?');
 		const dl = document.createElement('button');
 		dl.className = 'small';
 		dl.textContent = 'Download XDJRX.UPD';
-		dl.addEventListener('click', () => download(state.out[key], 'XDJRX.UPD'));
+		dl.addEventListener('click', () => { if (sure()) download(state.out[key], 'XDJRX.UPD'); });
 		actions.appendChild(dl);
 		if (window.showSaveFilePicker) {
 			const sv = document.createElement('button');
@@ -124,7 +128,7 @@
 			sv.textContent = 'Save to USB stick …';
 			sv.title = 'Choose the stick\'s top level; the name stays XDJRX.UPD';
 			sv.addEventListener('click', async () => {
-				if (await saveToStick(state.out[key])) sv.textContent = 'Saved ✓';
+				if (sure() && await saveToStick(state.out[key])) sv.textContent = 'Saved ✓';
 			});
 			actions.appendChild(sv);
 		}

@@ -41,10 +41,13 @@ so is part of their published MD5s.
 next to `rbp` and changes the one line in `apl_start` that starts `rbp`. The new start block (in
 `builder/release/release.json`, `aplNew`) adds the safe start:
 
-- Before each start with the library it writes a marker file. After the first minute, the library deletes the
-  marker if the audio output is running normally.
+- Before each start with the library it writes a marker file. If the marker can't be written (a full or damaged
+  data partition), that start runs `rbp` without the library: without the marker, a crash couldn't be caught.
+- After the first minute, the library deletes the marker if the audio output is running normally: over 100 writes
+  to the master output went through in 2 seconds.
 - If the marker is still there at the next start (a hang, or a switch-off within the first minute), that start runs
   `rbp` without the library, and the one after that is modded again.
+- If the rekordbox button is held while the program is about to start, that start runs without the library too.
 
 What the library does inside `rbp`:
 
@@ -57,17 +60,25 @@ What the library does inside `rbp`:
 - **Keeps the audio thread real-time safe.** On the audio thread it only does arithmetic and lock-free stores: no
   allocation, no locks, no file access.
 - **Writes a log only on request.** It writes `hook.log` (start-up, settings changes, errors) only while a folder
-  `xdjmod-capture` exists on a stick. Until then a low-priority thread keeps the notes in memory and looks for the
+  `xdjmod-capture` exists on a stick. What a full or pulled stick doesn't take stays in memory (64 KB) for the
+  next try. Until then a low-priority thread keeps the notes in memory and looks for the
   folder every 5 seconds. A few start-up lines also go to RAM (`/dev/shm/xdjmod-boot.txt`); nothing else is written.
 - **Screen sync.** A thread of its own keeps the phase of the screen's refresh, and the copy of each finished frame
-  starts 4.5 ms before the refresh, so the picture doesn't tear. This is always on and has no UTILITY entry.
+  starts 4.5 ms before the refresh, to avoid tearing. Each picture is paced by the refresh instead of a timer, and
+  the drawing thread runs just above the deck decoders, so a load doesn't hold it up. This is always on and has no
+  UTILITY entry.
+- **Uses Pioneer's own decoder.** For hot cues in the background and the track preview it opens a second reader
+  through the functions in `rbp`. The preview is mixed into the headphone output only.
 
-The settings live in UTILITY and are saved in `/root/rbp/xdjmod-hpmode`. R1 doesn't remove that file (it only
-writes the app area); Pioneer's software ignores it.
+The settings live in UTILITY and are saved in `/root/rbp/xdjmod-hpmode`. A change is written to a temporary file,
+synced, and only then renamed over the old file, so a full partition or a power cut leaves the old settings whole; a
+failed save is tried again every 5 seconds. R1 doesn't remove that file (it only writes the app area); Pioneer's
+software ignores it.
 
 ### Source
 
-- `xdjmod.c`: the part that runs inside `rbp`. Wrappers, patches, settings, waveforms, beat jump.
+- `xdjmod.c`: the part that runs inside `rbp`. Wrappers, patches, settings, waveforms, track loading,
+  preview, beat jump.
 - `xdjmod_core.h`: the logic that doesn't depend on Linux or on `rbp`.
 
 This is the source of exactly the released library, nothing else: the development builds' measurement and test

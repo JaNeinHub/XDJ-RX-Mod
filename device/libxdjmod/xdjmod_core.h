@@ -1,20 +1,23 @@
 /*
- * libxdjmod core: the parts that need neither Linux nor rbp's process, so they can be tested off the device:
+ * libxdjmod core: the parts that do not depend on Linux or on being inside
+ * rbp, so they can be unit-tested on a computer.
  *
- * - a seqlock and a lock-free multi-producer event ring (drops when full, never blocks) for the log
- * - the settings file
- * - the code sequences the library installs in rbp, with the instructions and addresses they rely on
- * - the logic of the cue modes, mono, the meter switch, the frame rate, SCREEN SYNC, the waveform scroll,
- *   colour waveforms, beat jump and the jog light
+ * - peak metering of interleaved PCM buffers (audio thread, allocation-free)
+ * - a seqlock for passing small structs between threads
+ * - a lock-free multi-producer event ring (drops when full, never blocks)
+ * - text formatting of events (log thread only)
  */
 #ifndef XDJMOD_CORE_H
 #define XDJMOD_CORE_H
 
+#include <errno.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
 
 /* ---------- ALSA format codes (snd_pcm_format_t) ---------- */
 enum {
@@ -37,7 +40,9 @@ static inline const char *fmt_name(int fmt)
 	}
 }
 
-#define MAX_CH 8	/* channels per PCM stream (struct pcm_acc) */
+/* ---------- peak metering ---------- */
+
+#define MAX_CH 8
 
 /* ---------- seqlock (one writer, one reader, writer never waits) ---------- */
 
@@ -193,6 +198,7 @@ struct pcm_acc {
 	uint32_t peak[MAX_CH];
 };
 
+
 struct pcm_hw {
 	int32_t format;
 	uint32_t channels, rate;
@@ -230,14 +236,19 @@ static inline unsigned frame_diff(char *out, size_t n, const uint8_t *prev, cons
 	return changed;
 }
 
-/* ---------- panel: LED frames and the cue mode ----------
- * LED frames (SUBUCOM_IOC_MESSAGE on /dev/subucom_spi*, multi 0 part 0): CUE CH1 LED = byte 10 bit 0x20, CUE CH2 LED =
+
+/* ---------- panel: headphone cue mode switch ----------
+ * Input frames (read() on /dev/subucom_spi1.0, 100 bytes): SHIFT deck 1 = byte 18 bit 0x01,
+ * CUE CH1 = byte 91 bit 0x02, CUE CH2 = byte 91 bit 0x01. rbp checks a CRC in bytes 98/99, so input
+ * frames are never edited: a hidden press is replaced by the last frame passed on unchanged.
+ * LED frames (SUBUCOM_IOC_MESSAGE, multi 0 part 0): CUE CH1 LED = byte 10 bit 0x20, CUE CH2 LED =
  * byte 10 bit 0x10; CRC-16/X-25 over bytes 0..19 with each 32-bit word byte-swapped, little-endian
- * in bytes 22/23 (verified on 340 recorded frames). */
+ * in bytes 22/23. */
 #define PANEL_TX_MIN_LEN	24
 #define PANEL_TX_CUE_BYTE	10
 #define PANEL_TX_CUE1_BIT	0x20
 #define PANEL_TX_CUE2_BIT	0x10
+#define HP_BLINK_US		333333u	/* 3 blinks per second */
 
 /* Cue modes, also the Utility menu's value order: NORMAL = Pioneer's blend, SPLIT = Pioneer's built-in split
  * (always split), SPLIT STEREO = PX5/A&H style (split only while a channel is cued, else master in stereo). */
@@ -262,6 +273,15 @@ static inline void panel_tx_seal(uint8_t *f)
 	f[23] = (uint8_t)(c >> 8);
 }
 
+/* LED byte 10 while SHIFT is held: the active mode's CUE LED blinks, the other one is off. */
+static inline uint8_t hp_led_byte(uint8_t orig, int mode, uint64_t t_us)
+{
+	uint8_t on = mode != HP_NORMAL ? PANEL_TX_CUE2_BIT : PANEL_TX_CUE1_BIT;
+	int lit = (t_us % HP_BLINK_US) < HP_BLINK_US / 2;
+	return (uint8_t)((orig & ~(PANEL_TX_CUE1_BIT | PANEL_TX_CUE2_BIT)) | (lit ? on : 0));
+}
+
+
 /* The mode word for HeadPhone+0x2c (1 = stereo blend, 0 = split). SPLIT always splits (Pioneer); SPLIT STEREO
  * splits only while a channel is cued, like the PX5. cue_leds = byte 10 of rbp's own LED frame. */
 static inline uint32_t hp_mode_word(int mode, uint8_t cue_leds)
@@ -276,12 +296,13 @@ static inline uint32_t hp_mode_word(int mode, uint8_t cue_leds)
  *     split=split|split-stereo         the last split mode chosen
  *     meter=pre|post                   master level display before/after MASTER LEVEL
  *     master-mono=yes|no, booth-mono=yes|no
- *     fps=20|30                        screen frame rate (gui_task); 40 and 60 read as 30
+ *     fps=20|30                        screen frame rate (gui_task), 30 with the smooth scroll; 40 and 60 read as 30
  *     waveform=blue|rgb|3band          waveform colours (written only when not blue)
- *     scroll=original|smooth           big waveform position (written only when smooth)
- *     jog-light=on-air, beatjump-a=…, beatjump-b=…   (oa_settings_parse, bj_settings_parse)
- * Read for compatibility with earlier mod versions, without effect here: next=measure (a one-shot test mode) and
- * sync=… (SCREEN SYNC is fixed at 4.5 ms). The earliest files hold just "split" (= SPLIT STEREO) or "normal". */
+ *     jog-light=, beatjump-a=, beatjump-b=, hotcue-load=, waveform-scale=, preview-cue=, overview-loop=,
+ *     slip-waveform=                   the other Utility entries (their own *_settings_parse below)
+ * Read for compatibility with earlier mod versions, without effect here: next=measure,
+ * scroll=… (30 FPS includes the smooth scroll) and sync=… (SCREEN SYNC is fixed at 4.5 ms). The earliest files hold
+ * just "split" (= SPLIT STEREO) or "normal". */
 /* Screen frame rates offered in the menu, index = setting. Index 0 = Pioneer's 20 fps. The screen never
  * gets above 30 (each frame costs ~17 ms of drawing, then waits for the next 60 Hz refresh). */
 #define GUI_RATES 2
@@ -296,7 +317,7 @@ struct xdj_settings {
 	int measure_next;	/* next=measure from an earlier version's file; the library ignores it */
 	int wave;		/* WAVE_BLUE / WAVE_RGB / WAVE_3BAND */
 	int scroll;		/* 0 Pioneer's position, 1 SMOOTH (the position at draw time) */
-	int sync;		/* sync=… from an earlier version's file; the library ignores it */
+	int sync;		/* SCREEN SYNC: index into xdj_sync_name (0 = Pioneer's refresh wait) */
 };
 #define WAVE_BLUE 0
 #define WAVE_RGB 1
@@ -305,9 +326,9 @@ static const char *const xdj_wave_name[3] = { "blue", "rgb", "3band" };
 
 static inline void xdj_settings_default(struct xdj_settings *st)
 {
-	st->mode = HP_SPLIT_STEREO;
+	st->mode = HP_NORMAL;
 	st->split = HP_SPLIT_STEREO;
-	st->meter_pre = 1;
+	st->meter_pre = 0;
 	st->master_mono = 0;
 	st->booth_mono = 0;
 	st->fps = 0;
@@ -337,7 +358,7 @@ static inline void xdj_settings_parse(struct xdj_settings *st, const char *txt, 
 {
 	const char *p = txt, *end = txt + n;
 	xdj_settings_default(st);
-	if (xdj_word(p, end, "split")) {	/* the earliest files */
+	if (xdj_word(p, end, "split")) {	/* 0.1-0.3 */
 		st->mode = HP_SPLIT_STEREO;
 		return;
 	}
@@ -363,7 +384,7 @@ static inline void xdj_settings_parse(struct xdj_settings *st, const char *txt, 
 			int k;
 			for (k = 0; k < GUI_RATES; k++)
 				if (xdj_word(p + 4, eol, xdj_fps_name[k])) st->fps = k;
-			if (xdj_word(p + 4, eol, "40") || xdj_word(p + 4, eol, "60")) st->fps = 1;	/* 40/60 from older files */
+			if (xdj_word(p + 4, eol, "40") || xdj_word(p + 4, eol, "60")) st->fps = 1;	/* 0.7 */
 		} else if (eol - p > 5 && !strncmp(p, "next=", 5)) {
 			st->measure_next = xdj_word(p + 5, eol, "measure");
 		} else if (eol - p > 11 && !strncmp(p, "booth-mono=", 11)) {
@@ -403,14 +424,40 @@ static inline int xdj_settings_format(const struct xdj_settings *st, char *out, 
 			st->measure_next ? "next=measure\n" : "");
 }
 
+/* Write all n bytes, going on after short writes and EINTR. 1 = all written; 0 = an error or nothing more taken (a
+ * full disk). wr is write(), or a test's fault injection. The settings file is renamed into place only after this,
+ * fsync and close all succeeded. */
+static inline int xdj_write_all(int fd, const void *b, size_t n, ssize_t (*wr)(int, const void *, size_t))
+{
+	const char *p = b;
+	while (n) {
+		ssize_t w = wr(fd, p, n);
+		if (w < 0 && errno == EINTR) continue;
+		if (w <= 0) return 0;
+		if ((size_t)w > n) return 0;
+		p += w;
+		n -= (size_t)w;
+	}
+	return 1;
+}
+
+/* The log buffer after a write of w of its len bytes: the part not written moves to the front and stays for the next
+ * try (a full or pulled stick loses nothing that still fits in the buffer). Returns the new length. */
+static inline size_t out_keep(char *buf, size_t len, ssize_t w)
+{
+	if (w <= 0) return len;
+	if ((size_t)w >= len) return 0;
+	memmove(buf, buf + w, len - (size_t)w);
+	return len - (size_t)w;
+}
+
 /* The stereo blend path's fixed gain: a literal pair of floats {7.4989, 7.4989} (+17.5 dB) at 0x68320,
  * loaded only by the vldr at 0x68088 (HeadPhone stereo path). The split path
  * has its own copy at 0x68070. In split mode with no cue, the master plays through the stereo path on
- * both ears, which sounds louder than the master on one ear while cued, so the library lowers this
- * gain by HP_TRIM_DEFAULT dB while SPLIT STEREO is selected and restores the exact original otherwise. */
+ * both ears. The per-channel split below plays at the same gain, so the library asks for a trim of 0 dB: the
+ * exact original. */
 #define HP_STEREO_GAIN_ADDR	0x68320u
 #define HP_STEREO_GAIN_BITS	0x40eff755u	/* 7.4989419f */
-#define HP_TRIM_DEFAULT		4		/* dB */
 #define HP_TRIM_MAX		12
 
 static inline uint32_t le32_(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -428,6 +475,84 @@ static inline uint32_t hp_stereo_gain_bits(int mode, int trim_db)
 	return f32_bits(g);
 }
 
+/* SPLIT STEREO as left ear = the cue's left channel, right ear = the master's right
+ * channel, while cued (no cue: the master in stereo as before). Pioneer's split path (0x67d58) puts each pair on the
+ * stack and adds its halves, then multiplies by a {0.5, 0.5} pair (0x107a470): L = (cueL + cueR) / 2, R = (mL + mR) / 2.
+ * Adding a channel to itself instead gives L = cueL, R = masterR at exactly the stereo path's gain chain, so no
+ * stereo trim is needed and switching the cue on or off doesn't change the level on the right ear.
+ * Only while SPLIT STEREO is selected; NORMAL and Pioneer's SPLIT get the original words. */
+#define HP_CH_SITE_L	0x67e70u	/* vadd.f32 s15, s14, s15  (cue L + R) */
+#define HP_CH_SITE_R	0x67e84u	/* vadd.f32 s15, s14, s15  (master L + R) */
+#define HP_CH_ORIG	0xee777a27u
+#define HP_CH_L		0xee777a07u	/* vadd.f32 s15, s14, s14  = 2 cue L */
+#define HP_CH_R		0xee777aa7u	/* vadd.f32 s15, s15, s15  = 2 master R */
+static inline uint32_t hp_ch_word(int mode, int right)
+{
+	return mode == HP_SPLIT_STEREO ? (right ? HP_CH_R : HP_CH_L) : HP_CH_ORIG;
+}
+static inline int hp_ch_plausible(uint32_t w, int right)
+{
+	return w == HP_CH_ORIG || w == (right ? HP_CH_R : HP_CH_L);
+}
+
+/* A short crossfade when the headphones switch between the stereo blend and the split path.
+ * HeadPhone::process (0x68328) runs one path per block, path(this, frames, out), out = interleaved stereo float
+ * (this+0x14). Both paths only read the cue and master buffers, write out and step the three level ramps at
+ * this+0x30..0xbc, so for a switch both run on the same block (ramps restored in between) and are blended. */
+#define HX_SITE_ST	0x6834cu	/* bl 0x6807c, the stereo blend path */
+#define HX_SITE_SP	0x6837cu	/* bl 0x67d58, the split path */
+#define HX_SITE_ST_ORIG	0xebffff4au
+#define HX_SITE_SP_ORIG	0xebfffe75u
+#define HX_PATH_ST	0x6807cu
+#define HX_PATH_SP	0x67d58u
+#define HX_CAVE		0x57f48u	/* SL_CAVE + 2 words, in the never-called function */
+#define HX_CAVE_WORDS	2
+static const uint32_t hx_cave_orig[HX_CAVE_WORDS] = { 0xe5ca3000u, 0xe5c23000u };
+#define HX_RAMPS	0x30u		/* the A, B, C ramps (value/step/target/counter/done) */
+#define HX_RAMPS_LEN	0x8cu
+#define HX_FADE		512u		/* frames, about 11 ms */
+#define HX_MAXN		2048u		/* longer blocks switch without a fade */
+
+struct hx_state { int last; int from; unsigned left; };
+
+/* mode = the path for this block (1 stereo, 0 split). Returns 1 while the block needs both paths (s->from = the
+ * old one). A switch back during a fade turns the fade around where it stands, so the output never jumps. */
+static inline int hx_step(struct hx_state *s, int mode, unsigned n)
+{
+	if (s->last < 0) { s->last = mode; s->left = 0; }
+	if (mode != s->last) {
+		s->left = s->left ? HX_FADE - s->left : HX_FADE;
+		s->from = s->last;
+		s->last = mode;
+	}
+	if (n > HX_MAXN) s->left = 0;
+	return s->left != 0;
+}
+
+/* b = the new path's block, a = the old path's: b runs from a to b over the frames left in the fade. */
+static inline void hx_blend(float *b, const float *a, unsigned n, unsigned *left)
+{
+	unsigned i;
+	for (i = 0; i < n && *left; i++, (*left)--) {
+		float g = 1.0f - (float)*left / (float)HX_FADE;
+		b[2 * i] = a[2 * i] + (b[2 * i] - a[2 * i]) * g;
+		b[2 * i + 1] = a[2 * i + 1] + (b[2 * i + 1] - a[2 * i + 1]) * g;
+	}
+}
+
+/* In SPLIT STEREO the stereo path runs with the cue gain C at 0 (master only), so the cue never doubles
+ * the master before the split takes over. C = ramp at this+0x90: step +0x90, target +0x98, value +0xa0 (L, R),
+ * counter +0xa8, end +0xac, done byte +0xb8; a path steps value only while done is 0. */
+#define HX_C_VAL	0xa0u
+#define HX_C_DONE	0xb8u
+/* After the call with value set to 0: put the ramp back where it would be had it run with its real value. */
+static inline void hx_c_restore(float *val, const float *saved, int was_done, int now_done)
+{
+	if (was_done) { val[0] = saved[0]; val[1] = saved[1]; }	/* untouched */
+	else if (!now_done) { val[0] += saved[0]; val[1] += saved[1]; }	/* stepped from 0: add the steps */
+	/* else it reached the target during the call: value = target already */
+}
+
 /* Only ever overwrite what is the original or one of our own values. */
 static inline int hp_stereo_gain_plausible(uint32_t bits)
 {
@@ -436,6 +561,7 @@ static inline int hp_stereo_gain_plausible(uint32_t bits)
 	       (g == g && g >= bits_f32(hp_stereo_gain_bits(HP_SPLIT_STEREO, HP_TRIM_MAX)) * 0.999f &&
 	        g < bits_f32(HP_STEREO_GAIN_BITS));
 }
+
 
 /* ---- Master level display, switchable ----
  * MasterOutChannel::process measures the meter peak at 0x664a8 with vabs d17,d16 (after MASTER LEVEL); the
@@ -477,8 +603,8 @@ static inline void mtr_cave_build(uint32_t *w, uint32_t flag_addr)
  * gui_task (0xb3a68) draws a frame, measures how long it took (dt, ms) and sleeps 50 - dt: 20 fps.
  *     b3aac: cmp r4, #49      b3ab0: bls b3ad8      b3ad8: rsb r0, r4, #50      b3adc: bl dly_tsk (0x125a50)
  * Installed once in the constructor (no thread runs yet): b3aac becomes a branch to a sequence at 0x59ea8 (the
- * never-called function after the meter sequence). It calls a C function gui_frame(dt) in the library that
- * returns the sleep in ms (gui_sleep_ms), then sleeps if that's > 0 and goes on at
+ * never-called function after the meter sequence). It calls a C function gui_frame(dt) in the library
+ * that returns the sleep in ms (gui_sleep_ms), then sleeps if that's > 0 and goes on at
  * b3ab4. b3ab4 is a bl, and Pioneer's own path reaches it after bl dly_tsk, so nothing after it relies on r0-r3,
  * r12 or lr; sp is 8-byte aligned there (push {r4, lr}; sub sp, #8). */
 #define GUI_SITE	0xb3aacu
@@ -514,7 +640,7 @@ static const uint32_t gui_period_ms[GUI_RATES] = { 50, 33 };	/* ms per frame, by
 /* Sleep after a frame that took dt ms. On time: the rest of the period. Late (dt >= period): at 20 fps exactly
  * Pioneer (draw the next frame at once, b3aac/b3ab0); at higher rates also at once, unless the previous frame was
  * late too: then GUI_MIN_SLEEP, so a drawing loop that can't keep up (real-time priority) still leaves core 0 to
- * the other tasks. A fixed minimum sleep (2 ms) would delay exactly the frames that are late. */
+ * the other tasks. */
 static inline uint32_t gui_sleep_ms(uint32_t dt, uint32_t period, int *prev_late)
 {
 	int late = dt >= period;
@@ -525,6 +651,9 @@ static inline uint32_t gui_sleep_ms(uint32_t dt, uint32_t period, int *prev_late
 	return was ? GUI_MIN_SLEEP : 0;
 }
 
+/* Display refresh (vsync, 0.11): where in the refresh cycle a frame finishes. t and vs are the low 32 bits of
+ * CLOCK_MONOTONIC in us (differences wrap correctly), period in us. -1 = no usable vsync (none yet, or the last one
+ * is older than 3 periods, i.e. the vsync thread stalled). */
 #define FBIO_WAITFORVSYNC_ 0x40044620u	/* _IOW('F', 0x20, u32) = MXCFB_WAIT_FOR_VSYNC on i.MX */
 
 /* ---- SCREEN SYNC ----
@@ -532,10 +661,10 @@ static inline uint32_t gui_sleep_ms(uint32_t dt, uint32_t period, int *prev_late
  * screen (~2 ms). The copy overtakes the top-to-bottom readout at row ~93: the tear. With SCREEN SYNC on, the mod's
  * own thread does the refresh waits and keeps the refresh phase (vs_pll), and gui_task's wait becomes a sleep until
  * the next "refresh - lead" (sync_next). Started early enough, the copy runs while the readout is in the bottom rows
- * or the blanking, stays ahead of it and leaves no edge. The library always starts gui_task's copy 4.5 ms
- * before the refresh (SYNC_GIG); SYNC_MODES and the names are with the settings file. */
+ * or the blanking, stays ahead of it and leaves no edge. Index 0 = Pioneer's own wait; 1 = at the refresh (looks
+ * like Pioneer's). SYNC_MODES and the names are with the settings file. */
 static const int32_t sync_lead_us[SYNC_MODES] = { 0, 0, 1500, 3000, 4500, 6000 };
-#define SYNC_PERIOD_NOMINAL_Q8 (16800u * 256u)	/* the panel's refresh (measured: 16.80 ms), us * 256 */
+#define SYNC_PERIOD_NOMINAL_Q8 (16800u * 256u)	/* the panel's refresh (16.80 ms), us * 256 */
 
 static inline int32_t sync_lead(int sel)
 {
@@ -578,7 +707,7 @@ struct vs_pll {
 	int32_t win_res;
 	uint32_t n, win, windows, valid;
 	uint32_t learn[VS_WIN];		/* the first wakes after a start, us after learn_t0 */
-	uint32_t wakes, resets, res_sum, res_max, late;	/* residuals against the model, us */
+	uint32_t wakes, resets, res_sum, res_max, late;	/* for the log: residuals against the model, us */
 };
 
 static inline int32_t vs_pll_res(const struct vs_pll *p, uint64_t t)
@@ -617,8 +746,78 @@ static inline void vs_pll_learn(struct vs_pll *p)
 	p->win = 0;
 }
 
-static inline void vs_pll_add(struct vs_pll *p, uint64_t t)
+/* vs_pll_add trusts the earliest-phase wake of a window, measured
+ * against the nearest refresh. Under load a wake can come more than half a refresh late (8.3 ms); it would
+ * then read as early, win the window and pull the period short, and the copies would crawl against the real refresh
+ * (a rolling tear). vs_pll_add2 keeps the struct and the
+ * start, but:
+ *  - after the first VS_WIN wakes (vs_pll_learn still restarts when most are gaps) the period is the nominal 16.80 ms,
+ *    not their median, which late wakes bend; the windows refine it;
+ *  - a window's refresh is the wake right after the widest empty stretch of the cycle (vs_win_pick): wakes are never
+ *    early, so the moments just before a refresh stay empty however late the others come. When late wakes are strewn
+ *    all over the cycle it is the earliest wake of the densest VS_CLUSTER_US instead; no cluster: window skipped;
+ *  - a period is taken only within VS_P_MIN..VS_P_MAX (the panel's 16.80 ms +-0.6 %); the first one (valid from then
+ *    on) only when two windows in a row agree on it within VS_AGREE_Q8, later ones within 4 * VS_AGREE_Q8 of the
+ *    model, blended in by 1/8;
+ *  - a window whose refresh lies more than VS_MOVE_US off a valid model leaves the model as it is; VS_REJECT_MAX such
+ *    windows in a row and the next one moves the anchor anyway (not the period).
+ * Storage: learn[] holds the wakes of the current window (us after win_t = its first wake), win_res counts rejected
+ * windows in a row, learn_t0 (after the start) the last window's period. Returns VS_R_*, for the log. */
+#define VS_P_MIN_Q8 (16700u * 256u)
+#define VS_P_MAX_Q8 (16900u * 256u)
+#define VS_GAP_MIN_US 2000
+#define VS_MOVE_US 500
+#define VS_CLUSTER_US 1000
+#define VS_CLUSTER_MIN 8
+#define VS_AGREE_Q8 (4u * 256u)
+#define VS_REJECT_MAX 8
+enum { VS_R_WAKE, VS_R_START, VS_R_LEARNED, VS_R_TAKEN, VS_R_KEPT, VS_R_NOGAP, VS_R_FAR };
+
+/* phase of t in the model's cycle, [0, period) in us */
+static inline uint32_t vs_pll_phase(const struct vs_pll *p, uint64_t t)
 {
+	int64_t d = (int64_t)t - (int64_t)p->anchor, k = floor_div64(d * 256, (int64_t)p->period_q8);
+	int64_t ph = d - floor_div64(k * (int64_t)p->period_q8, 256);
+	uint32_t per = (p->period_q8 + 255) / 256;
+	return ph < 0 ? 0 : ph >= per ? per - 1 : (uint32_t)ph;
+}
+
+/* The refresh among the phases ph[] (n in 2..VS_WIN): normally the wake right after the widest empty stretch of the
+ * cycle. That one only counts if a cluster starts there (at least a quarter of the wakes of the densest VS_CLUSTER_US):
+ * when late wakes are strewn all over the cycle, the widest stretch lies anywhere, and the earliest wake of the densest
+ * VS_CLUSTER_US is taken instead. Returns its index into ph[], or -1 if that cluster has fewer than VS_CLUSTER_MIN. */
+static inline int vs_win_pick(const uint32_t *ph, unsigned n, uint32_t period_us)
+{
+	uint8_t o[VS_WIN], cnt[VS_WIN];
+	unsigned i, j, a = 0, b = 0;
+	uint32_t g, gb;
+	for (i = 0; i < n; i++) {	/* o = indices sorted by phase */
+		for (j = i; j > 0 && ph[o[j - 1]] > ph[i]; j--) o[j] = o[j - 1];
+		o[j] = (uint8_t)i;
+	}
+	gb = ph[o[0]] + period_us - ph[o[n - 1]];	/* wrapping around: before the earliest phase */
+	for (i = 1; i < n; i++) {
+		g = ph[o[i]] - ph[o[i - 1]];
+		if (g > gb) {
+			gb = g;
+			a = i;
+		}
+	}
+	for (i = 0, j = 0; i < n; i++) {	/* cnt[i] = wakes in [ph(o[i]), + VS_CLUSTER_US), around the cycle */
+		if (j < i) j = i;
+		while (j + 1 < i + n && ph[o[(j + 1) % n]] + (j + 1 >= n ? period_us : 0) - ph[o[i]] < VS_CLUSTER_US) j++;
+		cnt[i] = (uint8_t)(j - i + 1);
+		if (cnt[i] > cnt[b]) b = i;
+	}
+	if (gb >= VS_GAP_MIN_US && cnt[a] * 4u >= cnt[b]) b = a;
+	return cnt[b] >= VS_CLUSTER_MIN ? (int)o[b] : -1;
+}
+
+static inline int vs_pll_add2(struct vs_pll *p, uint64_t t)
+{
+	uint32_t ph[VS_WIN], per;
+	unsigned i;
+	int c;
 	int32_t r;
 	p->wakes++;
 	if (!p->n || t < p->last || t - p->last > 500000u) {
@@ -628,13 +827,24 @@ static inline void vs_pll_add(struct vs_pll *p, uint64_t t)
 		p->n = 1;
 		p->period_q8 = 0;
 		p->win = p->windows = p->valid = 0;
-		return;
+		return VS_R_START;
 	}
 	p->last = t;
 	if (!p->period_q8) {
 		p->learn[p->n++] = (uint32_t)(t - p->learn_t0);
-		if (p->n == VS_WIN) vs_pll_learn(p);
-		return;
+		if (p->n < VS_WIN) return VS_R_WAKE;
+		vs_pll_learn(p);	/* mostly gaps: n = 0, start over */
+		if (!p->period_q8) return VS_R_WAKE;
+		p->period_q8 = SYNC_PERIOD_NOMINAL_Q8;	/* not the median: late wakes can bend it, and windows refine */
+		per = (p->period_q8 + 255) / 256;
+		p->anchor = p->learn_t0;
+		for (i = 0; i < VS_WIN; i++) ph[i] = vs_pll_phase(p, p->learn_t0 + p->learn[i]);
+		c = vs_win_pick(ph, VS_WIN, per);
+		p->anchor = p->prev_win_t = p->learn_t0 + p->learn[c < 0 ? VS_WIN - 1 : c];
+		p->win = 0;
+		p->win_res = 0;
+		p->learn_t0 = 0;	/* from here on: the last window's period, for VS_AGREE_Q8 */
+		return VS_R_LEARNED;
 	}
 	p->n++;
 	r = vs_pll_res(p, t);
@@ -644,24 +854,66 @@ static inline void vs_pll_add(struct vs_pll *p, uint64_t t)
 		if (a > p->res_max) p->res_max = a;
 		if (a > VS_LATE_US) p->late++;
 	}
-	if (!p->win || r < p->win_res) {
-		p->win_res = r;
-		p->win_t = t;
-	}
-	if (++p->win < VS_WIN) return;
+	if (!p->win) p->win_t = t;
+	p->learn[p->win] = (uint32_t)(t - p->win_t);
+	if (++p->win < VS_WIN) return VS_R_WAKE;
+	p->win = 0;
+	per = (p->period_q8 + 255) / 256;
+	for (i = 0; i < VS_WIN; i++) ph[i] = vs_pll_phase(p, p->win_t + p->learn[i]);
+	c = vs_win_pick(ph, VS_WIN, per);
+	if (c < 0) return VS_R_NOGAP;	/* no cluster of wakes: nothing to learn from this window */
 	{
-		uint64_t span = p->win_t - p->prev_win_t;
-		int64_t k = floor_div64((int64_t)span * 256 + p->period_q8 / 2, (int64_t)p->period_q8);
+		uint64_t tc = p->win_t + p->learn[c], span = tc - p->prev_win_t;
+		int32_t off = (int32_t)(ph[c] > per / 2 ? ph[c] - per : ph[c]);	/* the refresh found vs the model's */
+		int64_t k;
+		int far = off > VS_MOVE_US || off < -VS_MOVE_US;
+		if (far && p->valid && ++p->win_res <= VS_REJECT_MAX) return VS_R_FAR;
+		p->win_res = 0;
+		k = floor_div64((int64_t)span * 256 + p->period_q8 / 2, (int64_t)p->period_q8);
+		p->anchor = p->prev_win_t = tc;
+		p->windows++;
+		if (far && p->valid) return VS_R_KEPT;	/* taken after VS_REJECT_MAX: anchor only */
 		if (k > 0) {
 			uint32_t pn = (uint32_t)(span * 256 / (uint64_t)k);
-			p->period_q8 = p->valid ? (uint32_t)(((uint64_t)p->period_q8 * 3 + pn + 2) / 4) : pn;
-			p->valid = 1;
+			uint32_t last = (uint32_t)p->learn_t0;
+			p->learn_t0 = pn;
+			if (pn >= VS_P_MIN_Q8 && pn <= VS_P_MAX_Q8) {
+				if (p->valid) {
+					if (pn - p->period_q8 + 4 * VS_AGREE_Q8 > 8 * VS_AGREE_Q8) return VS_R_KEPT;
+					p->period_q8 = (uint32_t)(((uint64_t)p->period_q8 * 7 + pn + 4) / 8);
+					return VS_R_TAKEN;
+				}
+				if (pn - last + VS_AGREE_Q8 <= 2 * VS_AGREE_Q8) {	/* |pn - last| <= VS_AGREE_Q8 */
+					p->period_q8 = pn;
+					p->valid = 1;
+					return VS_R_TAKEN;
+				}
+			}
 		}
+		return VS_R_KEPT;	/* anchor moved, period as it was */
 	}
-	p->anchor = p->prev_win_t = p->win_t;
-	p->windows++;
-	p->win = 0;
 }
+
+/* FRAME LOCK. rbp's gui_task paces itself with its own timer: t0; draw (the
+ * refresh wait and the copy included); sleep(33 - dt) ms. That's 33.0 ms a frame, but a picture can only change at a
+ * refresh, and two take 33.6 ms; the two clocks slip 0.6 ms a frame, so now and then a frame is shown for one refresh
+ * (16.8 ms) and, when one takes longer, for three (50 ms), while the waveform inside moves on evenly: a hitch. With
+ * FRAME LOCK, gui_task draws the next frame at once after a copy and its replaced refresh wait ends n refreshes after
+ * the previous frame's (n = 2 at 30 fps, 3 at 20), never earlier; a frame that misses it takes the next refresh.
+ * fk_target: the end of that wait. t now, last_ref the refresh the previous frame was planned for (0: none), lead us
+ * before the refresh. Falls back to the next refresh - lead (sync_next) when there is no usable previous frame. */
+static inline uint64_t fk_target(uint64_t t, uint64_t anchor, uint32_t period_q8, int32_t lead_us, uint64_t last_ref,
+				 unsigned n)
+{
+	uint64_t next = sync_next(t, anchor, period_q8, -lead_us), want;
+	if (!last_ref || !n || n > 4 || period_q8 < 5000u * 256u || period_q8 > 50000u * 256u) return next;
+	want = sync_next(last_ref + (uint64_t)n * period_q8 / 256 - period_q8 / 512, anchor, period_q8, 0);
+	if (want < (uint64_t)lead_us) return next;
+	want -= (uint64_t)lead_us;
+	if (want <= next || want > next + (uint64_t)n * period_q8 / 256) return next;	/* late, or a stale last_ref */
+	return want;
+}
+
 
 /* ---- Waveform position at draw time ----
  * Ui_CycleTask (0x17814c) wakes every >= 16 ms (dly_tsk) and copies rbp's deck state into a snapshot (0xe49ac: memcpy
@@ -889,6 +1141,7 @@ static inline uint32_t pos_delay_step(struct pos_delay *p)
 	return p->d;
 }
 
+
 /* ---- Utility menu ----
  * {u32 count; item[count]} at 0x4621a4 in rbp's .data, items of 52 bytes. The code reaches it only through
  * literal words: UT_TABLE at six places, UT_TABLE + 4 at one. */
@@ -1024,6 +1277,7 @@ static inline int pcm_role(const char *name, int stream)
 	return 0;
 }
 
+
 /* The headphone mixer object in rbp 2.21 (mixerengine::HeadPhone):
  * word 0 = vtable 0x37a3f8, +0x2c mode word (1 = stereo blend = normal, 0 = split; read by the audio
  * thread on every period), +0x28 byte "master routed", smoothers with the same step count at
@@ -1067,11 +1321,7 @@ static inline int hp_object_plausible(const uint8_t *o)
  * 0x59ec8 (after the meter and frame-rate sequences, in the never-called function). If the word wave_fn is non-zero it
  * jumps there with every argument untouched, else it does the original instruction and goes on at 0x1caf5c. From +16
  * the same sequence is Pioneer's routine as a function the library can call. Switching only writes wave_fn. */
-#if defined(__arm__)
 #define WAVE_PCS __attribute__((pcs("aapcs-vfp")))	/* the float in s0, as rbp passes it */
-#else
-#define WAVE_PCS
-#endif
 typedef void wave_col_fn(uint32_t deck, uint32_t col, uint32_t start, uint32_t end, float zoom) WAVE_PCS;
 
 #define WAVE_SITE	0x1caf58u
@@ -1226,8 +1476,8 @@ static const uint8_t band_hi31[129] = {	/* ceil(31 * (0.5 - 0.5 * cos(pi * v / 1
 	30, 30, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31,
 	31,
 };
-/* Row colour by the bands that reach it (low 4 | mid 2 | high 1), overlaps blended as the NXS2 mod does (rekordbox
- * shows the same blend). */
+/* Row colour by the bands that reach it (low 4 | mid 2 | high 1), overlaps blended as the NXS2 mod does.
+ * rekordbox looks the same. */
 static const uint16_t band_rgb[8] = { 0x0000, 0xffff, 0xfd20, 0xff9a, 0x02bc, 0xd6ff, 0xb341, 0xf75a };
 /* The cue/loop shading in 3-band: dark red-brown, as Pioneer's 0xb300 is the low + mid blend's colour. */
 #define BAND_LOOP 0x50c0
@@ -1429,15 +1679,211 @@ static inline void ov_strip(uint16_t *px, uint32_t pitch, const uint8_t *ov, con
 	}
 }
 
+/* LOOP ON OVERVIEW. rbp's UI keeps per deck a block of 20 16-byte records
+ * at OVL_REC + OVL_STEP * deck (hot cues and memory points follow); the first is the deck's current cue or loop:
+ * byte 3 the type, +4 in (ms), +8 out (ms, -1 for a cue). Type bits seen: 0x02 set, 0x04 a loop, 0x10 active,
+ * 0x20 stored (exited); 02 = only a cue, 16 = loop playing, 26 = loop exited. The big waveform
+ * shades the same loop orange-brown (active) or grey (stored), from its per-entry flags. On the overview the loop's
+ * columns (in / end .. out / end of the 300) get the same shade behind the bars, and a 2-row line on top so a loud
+ * passage or a 4-beat loop (1-2 columns) still shows; at least OVL_MIN_W columns, clamped to the strip, so a loop
+ * running past the track's end runs to the strip's end. */
+#define OVL_REC		0x018a35f0u
+#define OVL_STEP	0x140u
+#define OVL_T_LOOP	0x04u
+#define OVL_T_ACTIVE	0x10u
+#define OVL_T_STORED	0x20u
+#define OVL_RECS	15u		/* the current record, 4 hot cues, 10 memory points; an all-zero type ends the list */
+#define OVL_MIN_W	2u
+#define OVL_LINE	2u
+#define OVL_BG_ACTIVE	0xb300u		/* the big waveform's loop shade (0x1caf58) */
+#define OVL_BG_STORED	0x3186u		/* its stored-loop grey */
+#define OVL_LN_ACTIVE	0xfc60u		/* orange */
+#define OVL_LN_STORED	0x8410u		/* mid grey */
+
+/* A loop played from a hot cue (or a memory point) gets the active bit in its own record,
+ * and the current record drops to 06. Which record to mark, from the deck's block (w = 4 words per record, the first
+ * OVL_RECS): the first active loop (0x04 and 0x10) of any record, else the current record if it is a stored loop
+ * (0x04 and 0x20), else none (-1). */
+static inline int ovl_pick(const uint32_t *w, uint32_t n)
+{
+	uint32_t i;
+	for (i = 0; i < n; i++) {
+		uint32_t t = w[4 * i] >> 24;
+		if (!t) break;
+		if ((t & (OVL_T_LOOP | OVL_T_ACTIVE)) == (OVL_T_LOOP | OVL_T_ACTIVE)) return (int)i;
+	}
+	return n && ((w[0] >> 24) & (OVL_T_LOOP | OVL_T_STORED)) == (OVL_T_LOOP | OVL_T_STORED) ? 0 : -1;
+}
+
+/* The columns [*x0, *x1] (inclusive) and the colours for a deck's current record; 0 if there is nothing to mark. */
+static inline int ovl_cols(uint32_t type, uint32_t in_ms, uint32_t out_ms, uint32_t end_ms, uint32_t *x0, uint32_t *x1,
+			   uint16_t *bg, uint16_t *line)
+{
+	uint64_t a, b;
+	if (!(type & OVL_T_LOOP) || out_ms == 0xffffffffu || out_ms <= in_ms || !end_ms || in_ms >= end_ms) return 0;
+	a = (uint64_t)in_ms * OV_W / end_ms;
+	b = ((uint64_t)out_ms * OV_W + end_ms - 1) / end_ms;	/* exclusive, rounded up */
+	if (b > OV_W) b = OV_W;
+	if (b < a + OVL_MIN_W) b = a + OVL_MIN_W;
+	if (b > OV_W) {
+		b = OV_W;
+		a = OV_W - OVL_MIN_W;
+	}
+	*x0 = (uint32_t)a;
+	*x1 = (uint32_t)b - 1;
+	*bg = type & OVL_T_ACTIVE ? OVL_BG_ACTIVE : OVL_BG_STORED;
+	*line = type & OVL_T_ACTIVE ? OVL_LN_ACTIVE : OVL_LN_STORED;
+	return 1;
+}
+
+/* A 4-beat loop is 2-3 columns, and while it plays rbp's 2-column playhead stands on it, so
+ * almost nothing of the mark showed. Columns [*x0, *x1] narrower than OVL_WIDE grow to OVL_WIDE around their middle,
+ * clamped to the strip, so the mark shows on both sides of the playhead. */
+#define OVL_WIDE	6u
+static inline void ovl_centre(uint32_t *x0, uint32_t *x1)
+{
+	uint32_t a = *x0, b = *x1 + 1, m;
+	if (b - a >= OVL_WIDE) return;
+	m = (a + b) / 2;
+	a = m >= OVL_WIDE / 2 ? m - OVL_WIDE / 2 : 0;
+	b = a + OVL_WIDE;
+	if (b > OV_W) {
+		b = OV_W;
+		a = OV_W - OVL_WIDE;
+	}
+	*x0 = a;
+	*x1 = b - 1;
+}
+
+/* Into a drawn strip (pitch px per row): background pixels (0) of columns x0..x1 in bg, their top OVL_LINE rows in
+ * line. The bars keep their colours. */
+static inline void ovl_paint(uint16_t *px, uint32_t pitch, uint32_t x0, uint32_t x1, uint16_t bg, uint16_t line)
+{
+	uint32_t x, y;
+	for (y = 0; y < OV_H; y++) {
+		uint16_t *r = px + pitch * y;
+		for (x = x0; x <= x1 && x < OV_W; x++)
+			if (y < OVL_LINE) r[x] = line;
+			else if (!r[x]) r[x] = bg;
+	}
+}
+
+/* ---- SPLIT WAVEFORM IN SLIP ----
+ * rbp draws each deck's big waveform as its top half only (the column loop: bar 0x1caf58, beat ticks 0x1cb104, marker
+ * icons 0x1cb6a0, rows 0..61 of the deck), copies rows 61..0 into rows 62..123 (the mirror) and then pastes the two
+ * 5-row marker strips (0x1cb3c4(deck), the bl at SL_SITE0 / SL_SITE1). While SLIP has the deck playing somewhere else
+ * than the slip position (ui::tPlayerStatEx +0x34 has SL_F_ON and SL_F_SPLIT), the library runs the same column loop
+ * a second time: the bottom half keeps the mirror of what you hear, and the top half is drawn again from the slip
+ * position, where the track will be when you let go.
+ * The slip position: ui::tPlayerStatEx (vtable SL_VT, one per deck on the heap, deck 2's SL_PAIR after deck 1's),
+ * +0x12c ms, equal to the play position (+0x0c) until they part. */
+#define SL_SITE0	0x1cdf80u	/* bl 0x1cb3c4, r0 = 0 */
+#define SL_SITE1	0x1ce0a8u	/* bl 0x1cb3c4, r0 = 1 */
+#define SL_SITE0_ORIG	0xebfff50fu
+#define SL_SITE1_ORIG	0xebfff4c5u
+#define SL_STRIPS	0x1cb3c4u	/* rbp: paste the marker strips, (deck) */
+#define SL_TICKS	0x1cb104u	/* rbp: beat ticks, (deck, col, start, end, zoom s0, other deck's zoom s1, u16 *state) */
+#define SL_MARKS	0x1cb6a0u	/* rbp: marker icons, (deck, col, start, end) */
+#define SL_CAVE		0x57f40u	/* TS_CAVE + 9 words, in the never-called function (free up to 0x57f98) */
+#define SL_CAVE_WORDS	2
+static const uint32_t sl_cave_orig[SL_CAVE_WORDS] = { 0xe3a03001u, 0xe3a00054u };
+#define SL_VT		0x421098u	/* ui::tPlayerStatEx */
+#define SL_HEAP0	0x0298c000u	/* the end of rbp's .bss (0x298bd38), page up: the heap starts here */
+#define SL_PAIR		0x7a0u		/* deck 2's object after deck 1's */
+#define SL_O_LEN	0x08u
+#define SL_O_FLAGS	0x34u
+#define SL_O_SLIP	0x12cu
+#define SL_F_ON		0x080000u
+#define SL_F_SPLIT	0x100000u
+#define SL_G44		0x44u		/* ctx + 0x44: written by the tick routine, kept around the second pass */
+#define SL_ROWS		62u		/* a deck's top half, rows 0..61 */
+#define SL_STRIP_TOP	0x48u		/* ctx + this + 4 * deck: the top marker strip (rows 0..4), filled by the column loop */
+#define SL_STRIP_BOT	0x50u		/* the bottom one (rows 119..123) */
+#define SL_STRIP_ROWS	5u		/* 0x14f0 bytes each */
+
+/* The veneer: ldr pc, [pc, #-4] and the function's address (r0 = deck, lr = back into rbp's draw). */
+static inline void sl_cave_build(uint32_t *w, uint32_t fn)
+{
+	w[0] = 0xe51ff004u;
+	w[1] = fn;
+}
+
+/* rbp's column range for a playhead column pc and the end column ec (wv +0x0c / +0x10, 0x1ce714): columns
+ * [*c0, *c1), entry offset pc - 268 (as a u32, added to the column). */
+static inline void sl_range(uint32_t pc, uint32_t ec, uint32_t *c0, uint32_t *c1, uint32_t *off)
+{
+	uint32_t r = ec - pc;
+	*c0 = pc <= 268u ? 268u - pc : 0u;
+	*off = pc - 268u;
+	*c1 = r < 268u ? r + 267u : (uint32_t)WAVE_W;
+}
+
+/* One column's entries as rbp computes them: start = 0.5 + zoom * (col + off), end = start + zoom, truncated. */
+static inline void sl_entries(uint32_t col, uint32_t off, float zoom, uint32_t *start, uint32_t *end)
+{
+	float a = 0.5f + zoom * (float)(uint32_t)(col + off);
+	float b = zoom + a;
+	*start = (uint32_t)a;
+	*end = (uint32_t)b;
+}
+
+/* Split: SLIP on and the positions apart. */
+static inline int sl_split(uint32_t flags)
+{
+	return (flags & (SL_F_ON | SL_F_SPLIT)) == (SL_F_ON | SL_F_SPLIT);
+}
+
+/* Both positions are drawn for a display time about a frame in the
+ * past (SMOOTH). With the split flag read at draw time, one frame after the release could show both halves at the old
+ * place before the jump. So each stamped copy carries the slip track's value and the flag (bit 31), and the
+ * split is decided for the display time. While not split the slip track gets the snapshot's play position (when the
+ * status agrees with it within SL_AGREE_MS), so the two drawn positions are the same when they meet: no twitch. */
+#define SL_SPLIT_BIT	0x80000000u
+#define SL_AGREE_MS	50u
+#define SL_HOLD_US	200000u		/* after the last split display time: stay split while the drawn positions differ */
+#define SL_HIST		16u
+static inline uint32_t sl_sample(uint32_t flags, uint32_t slip, uint32_t snap)
+{
+	if (sl_split(flags)) return (slip & ~SL_SPLIT_BIT) | SL_SPLIT_BIT;
+	return (slip > snap ? slip - snap : snap - slip) < SL_AGREE_MS ? snap : slip & ~SL_SPLIT_BIT;
+}
+
+/* The flag of the copies, by time (filled in order, read for a display time). */
+struct sl_hist { uint64_t t[SL_HIST]; uint8_t f[SL_HIST]; uint32_t n; };
+static inline void sl_hist_put(struct sl_hist *h, uint64_t t, int f)
+{
+	h->t[h->n % SL_HIST] = t;
+	h->f[h->n % SL_HIST] = (uint8_t)(f != 0);
+	h->n++;
+}
+/* The flag of the newest copy at or before tau; 0 if none is kept. */
+static inline int sl_hist_at(const struct sl_hist *h, uint64_t tau)
+{
+	uint32_t i, k = h->n < SL_HIST ? h->n : SL_HIST;
+	for (i = 1; i <= k; i++) {
+		uint32_t j = (h->n - i) % SL_HIST;
+		if (h->t[j] <= tau) return h->f[j];
+	}
+	return 0;
+}
+/* Draw the split for this display time: the flag, or shortly after it while the drawn columns still differ by 2+. */
+static inline int sl_show(int flag, uint64_t last_split, uint64_t tau, uint32_t pc_slip, uint32_t pc_play)
+{
+	uint32_t d = pc_slip > pc_play ? pc_slip - pc_play : pc_play - pc_slip;
+	if (flag) return 1;
+	return last_split && tau >= last_split && tau - last_split <= SL_HOLD_US && d >= 2;
+}
+
 /* A track's colours, made by the worker from its .EXT file (PWV3 kept to recognise it in a deck's buffer). Only
  * the worker changes or frees one, and only while it is on no deck and no column or overview call can still hold it. */
 struct wave_track {
 	uint32_t n;			/* entries, at most WAVE_MAX */
 	uint32_t sig[2];		/* per deck: the buffer fingerprint it was matched with */
 	uint32_t count[2];		/* per deck: the deck's entry count then (n to n + WAVE_EXTRA) */
-	uint32_t key;			/* the file it came from (path and size) */
+	uint32_t key;			/* the file it came from (path, size and modification times) */
 	uint32_t file;			/* its path alone (0 = unknown): a newer copy of the file replaces this one */
 	uint32_t used;			/* LRU stamp */
+	uint32_t added;			/* when it was cached (wave_cache.gen): the newest of equal copies wins */
 	const uint16_t *rgb;		/* colour per entry, 0 = none */
 	const uint8_t *pwv3;
 	const uint8_t *ovp;		/* the overview pairs rbp makes from the .DAT (OV_N), or NULL */
@@ -1502,16 +1948,17 @@ static inline struct wave_track *wave_track_new(const uint8_t *ext, size_t len, 
 }
 
 struct wave_env {
-	uintptr_t base;			/* 0 in rbp; an off-device test can point the addresses into a buffer */
+	uintptr_t base;			/* 0 in rbp; the tests put rbp's addresses into a buffer */
 	uint32_t ctx;			/* WAVE_CTX */
 	wave_col_fn *orig;		/* Pioneer's routine (WAVE_ORIG) */
 	struct wave_track *pub[2];	/* set by the worker: the track on each deck, NULL = Pioneer's colours */
 	uint32_t inflight;		/* column calls that may hold a track: the worker frees one only at 0 */
-	uint32_t ours, stock;		/* columns drawn (counted; this build doesn't report them) */
+	uint32_t ours, stock;		/* columns drawn, read by the log */
 	ov_orig_fn *ov_orig;		/* Pioneer's overview routine (OV_ORIG) */
 	ov_lock_fn *ov_lock;		/* OV_LOCK */
 	ov_unlock_fn *ov_unlock;	/* OV_UNLOCK */
-	uint32_t ov_ours, ov_stock;	/* overviews drawn (counted, not reported) */
+	uint32_t ov_ours, ov_stock;	/* overviews drawn, read by the log */
+	struct wave_track *ovpub[2];	/* set by the worker (ov_step): the cached track whose overview is rbp's for the deck */
 };
 
 /* The column function in RGB (bands 0) or 3-band mode. Draws with the deck's track only if every address is the
@@ -1578,11 +2025,13 @@ static inline void ov_any(struct wave_env *e, int bands)
 		struct wave_track *t = NULL;
 		uint32_t k;
 		__atomic_add_fetch(&e->inflight, 1, __ATOMIC_SEQ_CST);
-		for (k = 0; k < 2; k++) {
-			t = __atomic_load_n(&e->pub[d ^ k], __ATOMIC_SEQ_CST);
+		/* the deck's and the other deck's detail tracks, then the deck's overview track (published as soon as rbp's
+		 * overview buffer matches a cached track: in colour from its first frame, not only once the detail matched) */
+		for (k = 0; k < 3; k++) {
+			t = __atomic_load_n(k < 2 ? &e->pub[d ^ k] : &e->ovpub[d], __ATOMIC_SEQ_CST);
 			if (t && t->ovp && (!bands || t->ov3) && memcmp(buf, t->ovp, 2 * OV_N) == 0) break;
 		}
-		if (k < 2) {
+		if (k < 3) {
 			uint32_t s = *(const uint32_t *)(e->base + OV_VIEW + 0x10 + 4 * d), pitch = 0;
 			void *px = NULL;
 			if (s && e->ov_lock(s, &px, &pitch) == 0) {
@@ -1613,10 +2062,10 @@ static inline void ov_run3(struct wave_env *e)
 #define WAVE_SLOTS 4
 struct wave_cache {
 	struct wave_track *slot[WAVE_SLOTS];
-	uint32_t stamp, gen;		/* LRU clock; tracks added so far */
+	uint32_t stamp, gen;		/* LRU clock; tracks added so far (each track keeps its number in added) */
 	uint32_t seen[2], tried[2];	/* per deck: the fingerprint and gen of the last match attempt */
 	int dirty;			/* a track was taken off a deck and no quiet moment has been seen since */
-	uint32_t matched, dropped;	/* counted, not reported */
+	uint32_t matched, dropped;	/* counters for the log */
 };
 
 /* What deck d's buffer holds (read from rbp's memory), or 0 if it holds nothing usable. */
@@ -1657,7 +2106,9 @@ static inline int wave_add(struct wave_env *e, struct wave_cache *c, struct wave
 	int k, v = -1;
 	if (t->file && wave_settled(e, c, quiet))
 		for (k = 0; k < WAVE_SLOTS && v < 0; k++)
-			if (c->slot[k] && c->slot[k]->file == t->file && c->slot[k] != e->pub[0] && c->slot[k] != e->pub[1]) {
+			if (c->slot[k] && c->slot[k]->file == t->file && c->slot[k] != e->pub[0] && c->slot[k] != e->pub[1]
+			    && c->slot[k] != e->ovpub[0] && c->slot[k] != e->ovpub[1]
+			    ) {
 				free(c->slot[k]);
 				c->slot[k] = NULL;
 				v = k;
@@ -1670,7 +2121,9 @@ static inline int wave_add(struct wave_env *e, struct wave_cache *c, struct wave
 			return 0;
 		}
 		for (k = 0; k < WAVE_SLOTS; k++)
-			if (c->slot[k] != e->pub[0] && c->slot[k] != e->pub[1] && (v < 0 || c->slot[k]->used < c->slot[v]->used))
+			if (c->slot[k] != e->pub[0] && c->slot[k] != e->pub[1]
+			    && c->slot[k] != e->ovpub[0] && c->slot[k] != e->ovpub[1]
+			    && (v < 0 || c->slot[k]->used < c->slot[v]->used))
 				v = k;
 		if (v < 0) {
 			c->dropped++;
@@ -1680,7 +2133,7 @@ static inline int wave_add(struct wave_env *e, struct wave_cache *c, struct wave
 	}
 	t->used = ++c->stamp;
 	c->slot[v] = t;
-	c->gen++;
+	t->added = ++c->gen;
 	return 1;
 }
 
@@ -1699,29 +2152,58 @@ static inline int wave_step(struct wave_env *e, struct wave_cache *c, int (*quie
 		if (t && (!ok || t->count[d] != count || t->sig[d] != sig)) {
 			__atomic_store_n(&e->pub[d], (struct wave_track *)NULL, __ATOMIC_SEQ_CST);
 			c->dirty = 1;
+			c->seen[d] = 0;	/* the same track may come back on this deck: look it up again then */
 			changed |= 1 << d;
 			t = NULL;
 		}
 		if (t || !ok || (sig == c->seen[d] && c->gen == c->tried[d]) || !wave_settled(e, c, quiet)) continue;
 		c->seen[d] = sig;
 		c->tried[d] = c->gen;
-		for (k = 0; k < WAVE_SLOTS; k++) {
-			t = c->slot[k];
-			if (t && wave_matches(t->pwv3, t->n, buf, count) && wave_sig(count, buf) == sig) {
-				t->sig[d] = sig;
-				t->count[d] = count;
-				t->used = ++c->stamp;
-				__atomic_store_n(&e->pub[d], t, __ATOMIC_SEQ_CST);
-				c->matched++;
-				changed |= 1 << d;
-				break;
-			}
+		/* of several matching copies (a file read again after a new export, same waveform), the newest */
+		for (k = 0, t = NULL; k < WAVE_SLOTS; k++)
+			if (c->slot[k] && (!t || c->slot[k]->added > t->added) && wave_matches(c->slot[k]->pwv3, c->slot[k]->n, buf, count))
+				t = c->slot[k];
+		if (t && wave_sig(count, buf) == sig) {
+			t->sig[d] = sig;
+			t->count[d] = count;
+			t->used = ++c->stamp;
+			__atomic_store_n(&e->pub[d], t, __ATOMIC_SEQ_CST);
+			c->matched++;
+			changed |= 1 << d;
 		}
 	}
 	return changed;
 }
 
-#define LED_BYTES		20	/* the LED bits of a frame: bytes 0..19 (then the CRC, panel_tx_seal) */
+/* The overviews (every 50 ms, after wave_step): a deck's overview track comes off as soon as rbp's overview buffer
+ * no longer holds its overview (a new track loaded: c->dirty as in wave_step, so it isn't freed while a draw may use
+ * it); a deck without one gets the newest cached track whose overview is exactly rbp's 800 bytes. ov_any compares
+ * the bytes again on every draw. Returns the decks whose overview track changed (bit 0/1). */
+static inline int ov_step(struct wave_env *e, struct wave_cache *c)
+{
+	uint32_t d;
+	int k, changed = 0;
+	for (d = 0; d < 2; d++) {
+		const uint8_t *buf = (const uint8_t *)(e->base + OV_BUF + OV_DECK_BYTES * d);
+		struct wave_track *t = e->ovpub[d], *n = NULL;
+		if (t && t->ovp && memcmp(buf, t->ovp, 2 * OV_N) == 0) continue;
+		for (k = 0; k < WAVE_SLOTS; k++)
+			if (c->slot[k] && c->slot[k]->ovp && (!n || c->slot[k]->added > n->added) &&
+			    memcmp(buf, c->slot[k]->ovp, 2 * OV_N) == 0)
+				n = c->slot[k];
+		if (n == t) continue;
+		__atomic_store_n(&e->ovpub[d], n, __ATOMIC_SEQ_CST);
+		if (t) c->dirty = 1;
+		if (n) n->used = ++c->stamp;
+		changed |= 1 << d;
+	}
+	return changed;
+}
+
+
+/* ---------- rbp's LED frames ---------- */
+#define LED_BYTES		20
+
 
 /* ---------- beat jump ----------
  * SHIFT + AUTO BEAT LOOP opens a subpage of the AUTO BEAT LOOP pad mode: pad 1 = back A, pad 2 = forward A, pad 3 =
@@ -1747,11 +2229,9 @@ static const char *const bj_name[BJ_SIZES] = { "1", "2", "4", "8", "16", "32" };
 #define BJ_EV_KEY	8		/* u16 key code */
 #define BJ_EV_TYPE	0xb		/* low nibble: the event type */
 /* Event types as rbp's pad handler (0x235450) treats them: 0 press (adds the pad to the held list +0x80), 2 release
- * (removes it), 1 ignored (returns 0). Treating 1 as the release would
- * leave a pad lit and, once the subpage was closed, swallow that pad's release: rbp's held list would never empty
- * and the deck's pad mode buttons would stop working (rbp acts on them only with no pad held). */
+ * (removes it), 1 ignored (returns 0). rbp must see
+ * the release of every press it saw: its pad mode buttons act only with no pad in the held list. */
 #define BJ_EV_PRESS	0
-#define BJ_EV_OTHER	1
 #define BJ_EV_RELEASE	2
 #define BJ_KEY_PAD1	0x4117u
 #define BJ_MODE_ABL	2
@@ -1862,9 +2342,9 @@ static inline int bj_showing(const struct bj_deck *d, int mode)
 
 /* The subpage's LEDs. While deck d shows the subpage, the mod owns these bits in rbp's LED frame;
  * otherwise rbp's own frame goes through. A 0 bit is the panel's own dim level, not dark.
- *  - AUTO BEAT LOOP: 0.5 s bright, 0.5 s dim, starting bright (slower is hard to see at a glance).
+ *  - AUTO BEAT LOOP: 0.5 s bright, 0.5 s dim, starting bright (the CUE blink is 3 per second).
  *  - pads: dim, the pressed pad bright while held and at least BJ_PAD_LIT_US (a quick tap shows).
- * bj_pad_led, measured on the panel: {byte, mask}; mask 0 would leave that pad to rbp. Byte 2 / byte 6
+ * bj_pad_led: {byte, mask}; mask 0 would leave that pad to rbp. Byte 2 / byte 6
  * are the deck's pad-mode byte: pads 1-4 0x80 0x40 0x20 0x10, (0x08 ?), HOT CUE 0x04, AUTO BEAT LOOP 0x02, LOOP SPLIT 0x01. */
 #define BJ_FLASH_US	500000u
 #define BJ_PAD_LIT_US	150000u
@@ -1934,7 +2414,7 @@ static inline int bj_led_apply(uint8_t *f, int d, uint8_t st)
 	return changed;
 }
 
-/* Are the pad LEDs known (bj_pad_led filled in)? */
+/* Are the pad LEDs known? */
 static inline int bj_pad_leds_known(void)
 {
 	int d, p, n = 0;
@@ -2020,6 +2500,78 @@ static inline int oa_settings_format(int mode, char *out, size_t n)
 	return snprintf(out, n, "%s", mode == JOG_ONAIR ? "jog-light=on-air\n" : "");
 }
 
+/* Settings file key hotcue-load=fast|original (Utility TRACK LOADING): background hot cue loading and fast
+ * load on or off. Written always, so a later default change does not flip a saved choice; no key = ORIGINAL. */
+static inline int hc_settings_parse(const char *txt, size_t n, int def)
+{
+	const char *p = txt, *end = txt + n;
+	int on = def;
+	while (p < end) {
+		const char *eol = memchr(p, '\n', (size_t)(end - p));
+		if (!eol) eol = end;
+		if (eol - p > 12 && !strncmp(p, "hotcue-load=", 12)) {
+			if (xdj_word(p + 12, eol, "fast")) on = 1;
+			else if (xdj_word(p + 12, eol, "original")) on = 0;
+		}
+		p = eol + 1;
+	}
+	return on;
+}
+
+static inline int hc_settings_format(int on, char *out, size_t n)
+{
+	return snprintf(out, n, "%s", on ? "hotcue-load=fast\n" : "hotcue-load=original\n");
+}
+
+/* Settings file keys overview-loop=off|show (OVERVIEW LOOP) and
+ * slip-waveform=original|split (SLIP WAVEFORM). Written always; no key = OFF / ORIGINAL. */
+static inline int xdj_onoff_parse(const char *txt, size_t n, const char *key, const char *on_word, const char *off_word,
+				  int def)
+{
+	const char *p = txt, *end = txt + n;
+	size_t kl = strlen(key);
+	int on = def;
+	while (p < end) {
+		const char *eol = memchr(p, '\n', (size_t)(end - p));
+		if (!eol) eol = end;
+		if ((size_t)(eol - p) > kl && !strncmp(p, key, kl)) {
+			if (xdj_word(p + kl, eol, on_word)) on = 1;
+			else if (xdj_word(p + kl, eol, off_word)) on = 0;
+		}
+		p = eol + 1;
+	}
+	return on;
+}
+static inline int ovl_settings_parse(const char *txt, size_t n, int def)
+{
+	return xdj_onoff_parse(txt, n, "overview-loop=", "show", "off", def);
+}
+static inline int ovl_settings_format(int on, char *out, size_t n)
+{
+	return snprintf(out, n, "%s", on ? "overview-loop=show\n" : "overview-loop=off\n");
+}
+static inline int slw_settings_parse(const char *txt, size_t n, int def)
+{
+	return xdj_onoff_parse(txt, n, "slip-waveform=", "split", "original", def);
+}
+static inline int slw_settings_format(int on, char *out, size_t n)
+{
+	return snprintf(out, n, "%s", on ? "slip-waveform=split\n" : "slip-waveform=original\n");
+}
+/* MOD VERSION's value from XDJMOD_VERSION: upper case, the last '-' a space ("2.0-release" -> "2.0 RELEASE"). */
+static inline void mv_text(const char *ver, uint16_t *out, size_t n)
+{
+	size_t i, last = (size_t)-1;
+	if (!n) return;
+	for (i = 0; ver[i]; i++)
+		if (ver[i] == '-') last = i;
+	for (i = 0; ver[i] && i + 1 < n; i++) {
+		char c = ver[i];
+		out[i] = (uint16_t)(i == last ? ' ' : (c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c);
+	}
+	out[i] = 0;
+}
+
 /* Settings file keys beatjump-a=1|2|4|8|16|32 and beatjump-b=…, written only when not the default (older builds
  * skip unknown keys, and drop them when they save). */
 struct bj_settings {
@@ -2088,6 +2640,1268 @@ static inline void bj_cave_build(uint32_t *w, uint32_t abl_fn, uint32_t pad_fn)
 {
 	bj_seq_build(w, BJ_CAVE, BJ_ABL_SITE, BJ_ABL_ORIG, abl_fn);
 	bj_seq_build(w + BJ_SEQ_WORDS, BJ_CAVE + 4 * BJ_SEQ_WORDS, BJ_PAD_SITE, BJ_PAD_ORIG, pad_fn);
+}
+
+
+static inline uint32_t arm_bcond(uint32_t cond, uint32_t from, uint32_t to)
+{
+	return cond << 28 | 0x0a000000u | (((to - (from + 8)) >> 2) & 0x00ffffffu);
+}
+
+
+/* ---- rbp's track reader ----
+ * The library opens its own common::AbstractReader on a track (hot cues, preview). rbp 2.21 addresses; the library
+ * checks cd_code[] before it uses any of them. */
+#define CD_ENGINE	0x1079cb0u	/* PlayEngine * (DjEngineIF's engine pointer, .bss; literal of 0x54294) */
+#define CD_PE_PLAYERS	0xcu		/* PlayEngine: Player *players[] (0x45308) */
+#define CD_PL_READER	0xbcu		/* Player: PcmReader * (0x6c40c) */
+#define CD_RD_AR	0x3cu		/* PcmReader: its common::AbstractReader base (0x20 bytes) */
+#define CD_AR_VT	0x35da08u	/* common::AbstractReader's own vtable address point */
+#define CD_AR_SIZE	0x20u
+#define CD_AR_HANDLE	0x4u		/* the open file: a 1,712-byte handle */
+#define CD_AR_RATE	0xcu		/* output rate asked for (0 = 44.1 kHz) */
+#define CD_INFO_LEN	1680u		/* the track info at the start of a handle (0x3dac8 copies it there); path first */
+#define CD_INFO_STREAM	0x320u		/* track info: input stream kind for 0x3037c (see cd_own_stream in xdjmod.c) */
+#define CD_STREAM_OWN	2u		/* ... kind 2: LocalInputStream behind a juce::BufferedInputStream (own 12 KB) */
+#define CD_SLOT_BASE	0x42c180u	/* hot cue slot n (1..4): reader + CD_SLOT_BASE + (n - 1) * CD_SLOT_SIZE (0x3d530) */
+#define CD_SLOT_SIZE	0x17afc8u
+#define CD_SLOT_STATE	0x0u		/* 2 = filled */
+#define CD_SLOT_POS	0x4u		/* cue position, frames */
+#define CD_SLOT_DATA	0x8u		/* CD_FRAMES stereo float frames */
+#define CD_FRAMES	194040u		/* 4.4 s */
+#define CD_PRE		97020u		/* frames before the cue */
+#define CD_FN_OPEN	0x3e820u	/* int AbstractReader::open(ar, info): 0 = ok */
+#define CD_FN_CLOSE	0x3ebb0u	/* void close(ar): unhook, delete the handle when unused */
+#define CD_FN_DEC	0x3ea5cu	/* decoder of ar (handle + 0x690); its vtable + 0x0c = read(dec, start, float *out, frames) */
+#define CD_FN_RES	0x3ea6cu	/* resampler of ar (handle + 0x698), 0 when the file is 44.1 kHz */
+#define CD_FN_LEN	0x3eaacu	/* length of ar in frames (what the reader's own length thunk 0x3d4b8 calls) */
+#define CD_FN_RREAD	0x3f190u	/* read through the resampler: (res, start, float *out, frames) (0x3bc10) */
+#define CD_DEC_READ	0xcu
+
+struct cd_code { uint32_t a, w; };
+static const struct cd_code cd_code[] = {
+	{ 0x3e820u, 0xe59f31a4u }, { 0x3e824u, 0xe280c010u }, { 0x3e828u, 0xe92d41f0u },	/* open */
+	{ 0x3ebb0u, 0xe92d4070u }, { 0x3ebb4u, 0xe5906004u },				/* close */
+	{ 0x3ea5cu, 0xe5900004u }, { 0x3ea64u, 0x15900690u },				/* decoder */
+	{ 0x3ea6cu, 0xe5900004u }, { 0x3ea74u, 0x15900698u },				/* resampler */
+	{ 0x3eaacu, 0xe5903004u }, { 0x3eab0u, 0xe3530000u }, { 0x3d4b8u, 0xea00057bu },	/* length */
+	{ 0x3f190u, 0xe92d4ff0u }, { 0x3f194u, 0xe1a04000u },				/* resampler read */
+	{ 0x2f3d0u, 0xe92d47f0u }, { 0x2f3d4u, 0xed2d8b02u },				/* AbstractFileReadDec read */
+	{ 0x3d534u, 0xe30acfc8u }, { 0x3d538u, 0xe340c017u },				/* slot size */
+	{ 0x3d53cu, 0xe30c3180u }, { 0x3d540u, 0xe3403042u },				/* slot base */
+	{ 0x54294u, 0xe59f50b4u }, { 0x54350u, CD_ENGINE },				/* engine pointer */
+	{ 0x45308u, 0xe597300cu }, { 0x4530cu, 0xe7930105u },				/* players[] */
+	{ 0x6c40cu, 0xe59000bcu },							/* Player -> reader */
+	{ 0x35db20u, 0x0003975cu }, { 0x35db84u, 0x00039754u }, { 0x35da08u, 0x0003d3d0u },	/* vtables */
+};
+#define CD_CODE_N (sizeof cd_code / sizeof cd_code[0])
+
+/* The window stock reads for a cue at pos in a track of len frames (0x393d4): start frame in the file, offset in the
+ * slot (cues closer than CD_PRE to the start), frames to read. The same unsigned arithmetic as rbp. */
+struct cd_win { uint32_t start, off, count; };
+static inline void cd_window(uint32_t pos, uint32_t len, struct cd_win *w)
+{
+	uint32_t avail;
+	if (pos > CD_PRE) { w->start = pos - CD_PRE; w->off = 0; }
+	else { w->start = 0; w->off = CD_PRE - pos; }
+	w->count = CD_FRAMES - w->off;
+	avail = len - w->start;
+	if (w->count >= avail) w->count = avail;
+}
+
+
+/* Stock's way of reading a cue window: after the Player seeks the play stream to a cue (0x39d64: read start
+ * = cue - 30, so seek = -30), the reader fills its ring forward from that point Q in 10,240-frame blocks (0x3c180 mode
+ * 0) and backward in 40,960-frame blocks ending at Q (mode 1, the block nearest the file start shorter), every block
+ * through the resampler in 512-frame calls (0x3bb9c), and the resampler restarts whenever a call doesn't continue the
+ * last one (0x3f190 -> 0x3f05c). cd_plan lists the reads that cover the window: forward either as one run or as
+ * 10,240-frame blocks (fblk), backward blocks until the window's start is covered; each run [a, b) is read in
+ * CD_STOCK_CHUNK calls from a. Executed latest start first, every run starts fresh. */
+#define CD_STOCK_CHUNK	512u
+#define CD_FWD_BLOCK	10240u
+#define CD_BACK_BLOCK	40960u
+#define CD_RUNS		64u
+struct cd_run { uint32_t a, b; };
+static inline unsigned cd_plan(uint32_t pos, uint32_t len, int32_t seek, int fblk, struct cd_run *r, unsigned max)
+{
+	struct cd_win w;
+	int64_t q = (int64_t)pos + seek;
+	uint32_t Q, w1, end, e;
+	unsigned n = 0;
+	cd_window(pos, len, &w);
+	if (!w.count || len == 0) return 0;
+	Q = q < 0 ? 0 : q >= (int64_t)len ? len - 1 : (uint32_t)q;
+	w1 = w.start + w.count;
+	if (w1 > Q) {	/* forward: whole calls from Q past the window's end, never past the track's end */
+		end = Q + (w1 - Q + CD_STOCK_CHUNK - 1) / CD_STOCK_CHUNK * CD_STOCK_CHUNK;
+		if (end > len) end = len;
+		if (!fblk) { if (n < max) { r[n].a = Q; r[n].b = end; n++; } }
+		else
+			for (e = Q; e < end && n < max; e += CD_FWD_BLOCK) {
+				r[n].a = e;
+				r[n].b = end - e > CD_FWD_BLOCK ? e + CD_FWD_BLOCK : end;
+				n++;
+			}
+	}
+	for (e = Q; e > w.start && n < max; ) {	/* backward blocks ending at Q */
+		uint32_t a = e >= CD_BACK_BLOCK ? e - CD_BACK_BLOCK : 0;
+		r[n].a = a;
+		r[n].b = e;
+		n++;
+		e = a;
+	}
+	return n;
+}
+
+
+/* ---------- Background hot cue loading ----------
+ * rbp's per-cue loop 0x71d10 (run by the Player thread's load handler 0x76fe4 at 0x77500) keeps all its stock
+ * bookkeeping, but in fast mode it skips the seek of the play stream (C2), the poll (C3) and the 1 ms wait for the
+ * slot (C4), and its reports to the UI go into the library's queue (C5). Its reqCueCopy (reader vtable +0x48) lands in
+ * the library (V1), which queues a fill job instead of asking the reader. A library worker fills the slots with its own
+ * decoder, strictly in queue order, and then sends stock's two reports. C1 decides fast or stock once per load, C6
+ * cancels a deck's jobs before every load, H1/H2 drop playHotCue/recHotCue for a slot that is still pending.
+ * cb_fast[deck] == 0: every sequence does exactly the original instruction. */
+#define CB_CAVE		0x52c9cu	/* three DjEngineIF wrappers 0x52c9c..0x52eab: no caller, no branch in, no pointer */
+#define CB_C1_SITE	0x77500u	/* bl 0x71d10 (the per-cue loop) in the load handler */
+#define CB_C1_ORIG	0xebffea02u
+#define CB_LOOP_FN	0x71d10u
+#define CB_C2_SITE	0x71ee4u	/* blx r3: reader +0x14, seek the play stream to the cue */
+#define CB_C2_ORIG	0xe12fff33u
+#define CB_C3_SITE	0x71ef4u	/* bl 0x3a558: is the cue's region in the play buffer? */
+#define CB_C3_ORIG	0xebff2197u
+#define CB_POLL_FN	0x3a558u
+#define CB_C4_SITE	0x71fe8u	/* ldr r3, [r0]: first instruction of the 1 ms wait for slot state 2 */
+#define CB_C4_ORIG	0xe5903000u
+#define CB_NEXT_CUE	0x71d74u	/* cmp r5, #4: the loop's "next cue" (after a report) */
+#define CB_C5_SITE	0x71d70u	/* blx r12: the report to the UI (observer +0x20: code, deck == 1, cue) */
+#define CB_C5_ORIG	0xe12fff3cu
+#define CB_C6_SITE	0x77b00u	/* bl 0x76fe4 (the load handler) in the Player thread loop */
+#define CB_C6_ORIG	0xebfffd37u
+#define CB_LOAD_FN	0x76fe4u
+#define CB_H1_SITE	0x544f0u	/* DjEngineIF::playHotCue(id, type, ...) */
+#define CB_H1_ORIG	0xe92d47f0u	/* push {r4, r5, r6, r7, r8, r9, r10, lr} */
+#define CB_H2_SITE	0x5441cu	/* DjEngineIF::recHotCue(id, type) */
+#define CB_H2_ORIG	0xe92d41f0u	/* push {r4, r5, r6, r7, r8, lr} */
+#define CB_V1_WORD	0x35db68u	/* PcmReader vtable 0x35db20 + 0x48 */
+#define CB_V1_ORIG	0x3d4c4u	/* PcmReader::reqCueCopy(slot, position) */
+#define CB_RESET_FN	0x71c1cu	/* Player: clear slot n's cue info and set its state to 0 (stock's own reset) */
+#define CB_PL_DECK	0x14u		/* Player: deck 0/1 */
+#define CB_PL_OBS	0x130u		/* Player: observer (ui::Reception), method +0x20 = hot cue loaded (code, deck == 1, n) */
+#define CB_OBS_LOADED	0x20u
+#define CB_RD_LISTENER	0xe21a98u	/* PcmReader: listener, method +0xc = slot filled (ok, slot, position) */
+#define CB_LIS_FILLED	0xcu
+
+/* Words checked before anything is written: each site with its neighbours (so it is the 2.21 function), the vtable
+ * word, the functions the caves and the library call. */
+struct cb_word { uint32_t a, w; };
+static const struct cb_word cb_code[] = {
+	{ 0x774fc, 0xe1a00004 }, { CB_C1_SITE, CB_C1_ORIG }, { 0x77504, 0xe59400bc },
+	{ 0x71ee0, 0xe59d1328 }, { CB_C2_SITE, CB_C2_ORIG }, { 0x71ee8, 0xe1a02005 },
+	{ 0x71ef0, 0xe59400bc }, { CB_C3_SITE, CB_C3_ORIG }, { 0x71ef8, 0xe3500000 },
+	{ 0x71fe4, 0x0a000065 }, { CB_C4_SITE, CB_C4_ORIG }, { 0x71fec, 0xe59d1328 },
+	{ 0x71d6c, 0xe0a2200e }, { CB_C5_SITE, CB_C5_ORIG }, { CB_NEXT_CUE, 0xe3550004 },
+	{ 0x77afc, 0xe5942020 }, { CB_C6_SITE, CB_C6_ORIG }, { 0x77b04, 0xe5980328 },
+	{ CB_H1_SITE, CB_H1_ORIG }, { 0x544f4, 0xe1a04002 }, { CB_H2_SITE, CB_H2_ORIG }, { 0x54420, 0xe1a05001 },
+	{ CB_V1_WORD, CB_V1_ORIG },
+	{ CB_LOOP_FN, 0xe92d4ff0 }, { CB_POLL_FN, 0xe92d4070 }, { CB_LOAD_FN, 0xe92d4ff0 }, { CB_RESET_FN, 0xe92d4070 },
+	{ CB_V1_ORIG, 0xe3510004 },
+	{ 0x3cd78, 0xe590c000 }, { 0x3cd80, 0xe59cc00c },	/* the reader's own "slot filled" report: method +0xc */
+};
+#define CB_CODE_N (sizeof cb_code / sizeof cb_code[0])
+
+/* The cave's sequences (word offsets) and the 2.21 words there. */
+#define CB_SQ_C1	0
+#define CB_SQ_C2	13
+#define CB_SQ_C3	21
+#define CB_SQ_C4	30
+#define CB_SQ_C5	39
+#define CB_SQ_C6	56
+#define CB_SQ_H1	63
+#define CB_SQ_H2	75
+#define CB_CAVE_WORDS	87
+static const uint32_t cb_cave_orig[CB_CAVE_WORDS] = {
+	0xe92d40f8, 0xe1a05001, 0xe59f4090, 0xe5940000, 0xe3500000, 0x0a000002, 0xe1a01005, 0xe8bd40f8,
+	0xeaffc736, 0xe59f0078, 0xeb0aabfa, 0xe5943000, 0xe3530000, 0x0a000003, 0xe59f0064, 0xeb0aabfb,
+	0xe5940000, 0xeafffff3, 0xe59f6058, 0xe5d63000, 0xe3530000, 0x1afffff7, 0xe59f204c, 0xe3a03001,
+	0xe3a00058, 0xe5c63000, 0xe5c23000, 0xebfeeb1f, 0xe1a07000, 0xebffd019, 0xe3a03000, 0xe5847000,
+	0xe5c63000, 0xeaffffeb, 0xe59f0014, 0xeb0aabe7, 0xebfeedce, 0xe1a00007, 0xebfeed63, 0xeafffff9,
+	0x01079cb0, 0x01079d20, 0x004787dc, 0x004787dd, 0xe92d40f8, 0xe1a05001, 0xe59f4090, 0xe5940000,
+	0xe3500000, 0x0a000002, 0xe1a01005, 0xe8bd40f8, 0xeaffc716, 0xe59f0078, 0xeb0aabce, 0xe5943000,
+	0xe3530000, 0x0a000003, 0xe59f0064, 0xeb0aabcf, 0xe5940000, 0xeafffff3, 0xe59f6058, 0xe5d63000,
+	0xe3530000, 0x1afffff7, 0xe59f204c, 0xe3a03001, 0xe3a00058, 0xe5c63000, 0xe5c23000, 0xebfeeaf3,
+	0xe1a07000, 0xebffcfed, 0xe3a03000, 0xe5847000, 0xe5c63000, 0xeaffffeb, 0xe59f0014, 0xeb0aabbb,
+	0xebfeeda2, 0xe1a00007, 0xebfeed37, 0xeafffff9, 0x01079cb0, 0x01079d20, 0x004787dc,
+};
+
+#define CB_AT(sq)	(CB_CAVE + 4u * (sq))
+
+/* Flag test used by C2-C4: r12 = cb_fast[[r4 + 0x14] & 1], flags = r12 != 0. lit = word offset of &cb_fast. */
+static inline void cb_flag_test(uint32_t *w, unsigned at, unsigned lit)
+{
+	w[at + 0] = 0xe59fc000u | (4u * (lit - at) - 8u);	/* ldr r12, [pc, #..]  &cb_fast */
+	w[at + 1] = 0xe594e014u;				/* ldr lr, [r4, #0x14]  deck */
+	w[at + 2] = 0xe20ee001u;				/* and lr, lr, #1 */
+	w[at + 3] = 0xe79cc10eu;				/* ldr r12, [r12, lr, lsl #2] */
+	w[at + 4] = 0xe35c0000u;				/* cmp r12, #0 */
+}
+
+/* A function-entry hook (H1, H2): r0 = fn(r0, r1, r2); -1 runs rbp's function, anything else is returned at once. */
+static inline void cb_entry_build(uint32_t *w, unsigned sq, uint32_t site, uint32_t orig, uint32_t fn)
+{
+	uint32_t a = CB_AT(sq);
+	w[sq + 0] = 0xe92d503fu;	/* push {r0-r5, r12, lr}   8 words: sp stays 8-byte aligned */
+	w[sq + 1] = 0xe59fc020u;	/* ldr r12, [pc, #32]       -> w[11] */
+	w[sq + 2] = 0xe12fff3cu;	/* blx r12 */
+	w[sq + 3] = 0xe3700001u;	/* cmn r0, #1 */
+	w[sq + 4] = 0x0a000002u;	/* beq w[8] */
+	w[sq + 5] = 0xe28dd004u;	/* add sp, sp, #4           drop the saved r0, keep the result */
+	w[sq + 6] = 0xe8bd503eu;	/* pop {r1-r5, r12, lr} */
+	w[sq + 7] = 0xe12fff1eu;	/* bx lr */
+	w[sq + 8] = 0xe8bd503fu;	/* pop {r0-r5, r12, lr} */
+	w[sq + 9] = orig;
+	w[sq + 10] = arm_b(a + 40, site + 4);
+	w[sq + 11] = fn;
+}
+
+struct cb_fns { uint32_t fast, begin, end, report, cancel, pad; };	/* &cb_fast[0] and the library's functions */
+
+static inline void cb_cave_build(uint32_t *w, const struct cb_fns *f)
+{
+	unsigned q;
+	/* C1 at the load handler's call of the per-cue loop (r4 = Player): cb_begin(P); 0x71d10(P); cb_end(P). */
+	q = CB_SQ_C1;
+	w[q + 0] = 0xe92d4010u;					/* push {r4, lr} */
+	w[q + 1] = 0xe1a00004u;					/* mov r0, r4 */
+	w[q + 2] = 0xe59fc01cu;					/* ldr r12, [pc, #28]  -> w[11] cb_begin */
+	w[q + 3] = 0xe12fff3cu;					/* blx r12 */
+	w[q + 4] = 0xe1a00004u;					/* mov r0, r4 */
+	w[q + 5] = arm_bl(CB_AT(q + 5), CB_LOOP_FN);		/* bl 0x71d10 */
+	w[q + 6] = 0xe1a00004u;					/* mov r0, r4 */
+	w[q + 7] = 0xe59fc00cu;					/* ldr r12, [pc, #12]  -> w[12] cb_end */
+	w[q + 8] = 0xe12fff3cu;					/* blx r12 */
+	w[q + 9] = 0xe8bd4010u;					/* pop {r4, lr} */
+	w[q + 10] = arm_b(CB_AT(q + 10), CB_C1_SITE + 4);
+	w[q + 11] = f->begin;
+	w[q + 12] = f->end;
+	/* C2: the seek (blx r3) only in stock mode. */
+	q = CB_SQ_C2;
+	cb_flag_test(w, q, q + 7);
+	w[q + 5] = 0x012fff33u;					/* blxeq r3 */
+	w[q + 6] = arm_b(CB_AT(q + 6), CB_C2_SITE + 4);
+	w[q + 7] = f->fast;
+	/* C3: the poll; fast mode says "buffered" (r0 = 1). */
+	q = CB_SQ_C3;
+	cb_flag_test(w, q, q + 8);
+	w[q + 5] = 0x13a00001u;					/* movne r0, #1 */
+	w[q + 6] = 0x0b000000u | (arm_bl(CB_AT(q + 6), CB_POLL_FN) & 0x00ffffffu);	/* bleq 0x3a558 */
+	w[q + 7] = arm_b(CB_AT(q + 7), CB_C3_SITE + 4);
+	w[q + 8] = f->fast;
+	/* C4: fast mode doesn't wait for the slot: next cue, without a report. */
+	q = CB_SQ_C4;
+	cb_flag_test(w, q, q + 8);
+	w[q + 5] = arm_bcond(0x1, CB_AT(q + 5), CB_NEXT_CUE);	/* bne 0x71d74 */
+	w[q + 6] = CB_C4_ORIG;					/* ldr r3, [r0] */
+	w[q + 7] = arm_b(CB_AT(q + 7), CB_C4_SITE + 4);
+	w[q + 8] = f->fast;
+	/* C5: the report (r0 observer, r1 code, r2 deck == 1, r3 cue, r12 method). r12 holds the method, so the flag test
+	 * borrows r0/r1 on the stack. Fast mode: cb_report(P, code, cue) instead, then on with the loop. */
+	q = CB_SQ_C5;
+	w[q + 0] = 0xe92d0003u;					/* push {r0, r1} */
+	w[q + 1] = 0xe59f0030u;					/* ldr r0, [pc, #48]  -> w[15] &cb_fast */
+	w[q + 2] = 0xe5941014u;					/* ldr r1, [r4, #0x14] */
+	w[q + 3] = 0xe2011001u;					/* and r1, r1, #1 */
+	w[q + 4] = 0xe7900101u;					/* ldr r0, [r0, r1, lsl #2] */
+	w[q + 5] = 0xe3500000u;					/* cmp r0, #0 */
+	w[q + 6] = 0xe8bd0003u;					/* pop {r0, r1}       (flags stay) */
+	w[q + 7] = 0x1a000001u;					/* bne w[10] */
+	w[q + 8] = CB_C5_ORIG;					/* blx r12            stock: report now */
+	w[q + 9] = arm_b(CB_AT(q + 9), CB_C5_SITE + 4);
+	w[q + 10] = 0xe1a00004u;				/* mov r0, r4 */
+	w[q + 11] = 0xe1a02003u;				/* mov r2, r3 */
+	w[q + 12] = 0xe59fc008u;				/* ldr r12, [pc, #8]  -> w[16] cb_report */
+	w[q + 13] = 0xe12fff3cu;				/* blx r12 */
+	w[q + 14] = arm_b(CB_AT(q + 14), CB_C5_SITE + 4);
+	w[q + 15] = f->fast;
+	w[q + 16] = f->report;
+	/* C6: cb_cancel(P) before the load handler, with its arguments kept. */
+	q = CB_SQ_C6;
+	w[q + 0] = 0xe92d503fu;					/* push {r0-r5, r12, lr} */
+	w[q + 1] = 0xe59fc00cu;					/* ldr r12, [pc, #12]  -> w[6] cb_cancel */
+	w[q + 2] = 0xe12fff3cu;					/* blx r12            r0 = P (rbp's own argument) */
+	w[q + 3] = 0xe8bd503fu;					/* pop {r0-r5, r12, lr} */
+	w[q + 4] = arm_bl(CB_AT(q + 4), CB_LOAD_FN);		/* bl 0x76fe4 */
+	w[q + 5] = arm_b(CB_AT(q + 5), CB_C6_SITE + 4);
+	w[q + 6] = f->cancel;
+	cb_entry_build(w, CB_SQ_H1, CB_H1_SITE, CB_H1_ORIG, f->pad);
+	cb_entry_build(w, CB_SQ_H2, CB_H2_SITE, CB_H2_ORIG, f->pad);
+}
+
+/* D2, the deck display's load overlay. Every UI cycle
+ * 0x177cfc(deck) (from 0x1783ec/0x1783f4) asks "auto-load running (ui::Player +0x2cc bit 4) or any pad loading
+ * (+0x2cc 0x40/0x80, +0x2cd 0x01/0x02)?" (r3/r0 at 0x177d80). If so it turns the overlay on (state 0x294f020 + 76*deck:
+ * +4 = 1, +8 = 2, +0xc = 4) and writes the loading pad's cue time, loop and the database length into 0x294dfa8 +
+ * 180*deck (+0x94 position, +0x98 length, +0x9c/+0xa0/+0xb0 loop); while +8 = 2 the display draws those words
+ * (0x175a10 → 0x175b64) instead of the deck's position. D2 replaces 0x177d80 (orrs r2, r0, r3) with a jump here:
+ * while the mod fills that deck (cb_disp[deck] != 0, set by cb_begin, cleared by cb_cancel) it skips that branch and
+ * switches off an overlay this function turned on (+0xc 3 or 4, the same test as rbp's own clear at 0x177ec4), so
+ * the display shows the deck. The pad bits stay (pads blink, Innards +0x36 still guards delete/store). cb_disp: 1 =
+ * filling, 2 = the cave saw the UI's loading state; when that state is gone the cave sets 0 (from then on stock).
+ * At the site: r4 = deck 0/1, flags from the orrs; r1, r2, r12 are free (both targets set them before reading). */
+#define CB_D2_SITE	0x177d80u	/* orrs r2, r0, r3 */
+#define CB_D2_ORIG	0xe1902003u
+#define CB_D2_BRANCH	0x177d88u	/* the overlay branch (cmp r3, #0) */
+#define CB_D2_NORMAL	0x177e60u	/* no loading: rbp's other cases (beq at 0x177d84) */
+#define CB_D2_EXIT	0x177e28u	/* the function's common exit (unlock, return) */
+#define CB_D2_STATE	0x294f020u	/* overlay state, 76 bytes per deck */
+#define CB_SQ_D2	87
+#define CB_CAVE_WORDS_D2 112
+__attribute__((unused)) static const struct cb_word cb_code_d2[] = {
+	{ 0x177d4c, 0xebfd7343 }, { 0x177d64, 0xebfd7349 },	/* bl 0xd4a60 (bit 4), bl 0xd4a90 (any pad) */
+	{ 0x177d7c, 0xe0a00002 }, { CB_D2_SITE, CB_D2_ORIG }, { 0x177d84, 0x0a000035 }, { CB_D2_BRANCH, 0xe3530000 },
+	{ CB_D2_EXIT, 0xe1a00006 }, { CB_D2_NORMAL, 0xe59d3004 }, { 0x178140, CB_D2_STATE },
+	{ 0x177d14, 0xe0030493 }, { 0x177d18, 0xe0859003 },	/* mul r3, r3, r4: r4 = deck */
+};
+#define CB_CODE_D2_N (sizeof cb_code_d2 / sizeof cb_code_d2[0])
+__attribute__((unused)) static const uint32_t cb_cave_orig_d2[CB_CAVE_WORDS_D2 - CB_SQ_D2] = {
+	0x004787dd, 0xe92d40f8, 0xe1a05001, 0xe59f4090, 0xe5940000, 0xe3500000, 0x0a000002, 0xe1a01005, 0xe8bd40f8,
+	0xeaffc700, 0xe59f0078, 0xeb0aaba2, 0xe5943000, 0xe3530000, 0x0a000003, 0xe59f0064, 0xeb0aaba3, 0xe5940000,
+	0xeafffff3, 0xe59f6058, 0xe5d63000, 0xe3530000, 0x1afffff7, 0xe59f204c, 0xe3a03001,
+};
+
+static inline void cb_cave_build_d2(uint32_t *w, uint32_t disp0)	/* disp0 = &cb_disp[0] */
+{
+	unsigned q = CB_SQ_D2;
+	w[q + 0] = CB_D2_ORIG;					/* orrs r2, r0, r3        rbp's own test */
+	w[q + 1] = 0xe59fc050u;					/* ldr r12, [pc, #80] -> w[23] &cb_disp[0] */
+	w[q + 2] = 0xe79c1104u;					/* ldr r1, [r12, r4, lsl #2] */
+	w[q + 3] = arm_bcond(0x0, CB_AT(q + 3), CB_AT(q + 19));	/* beq idle               no loading state */
+	w[q + 4] = 0xe3510000u;					/* cmp r1, #0 */
+	w[q + 5] = arm_bcond(0x0, CB_AT(q + 5), CB_D2_BRANCH);	/* beq 0x177d88           not filling: stock */
+	w[q + 6] = 0xe3a01002u;					/* mov r1, #2 */
+	w[q + 7] = 0xe78c1104u;					/* str r1, [r12, r4, lsl #2]  seen */
+	w[q + 8] = 0xe59fc038u;					/* ldr r12, [pc, #56] -> w[24] 0x294f020 */
+	w[q + 9] = 0xe3a0104cu;					/* mov r1, #76 */
+	w[q + 10] = 0xe02cc491u;				/* mla r12, r1, r4, r12 */
+	w[q + 11] = 0xe59c100cu;				/* ldr r1, [r12, #0xc] */
+	w[q + 12] = 0xe2411003u;				/* sub r1, r1, #3 */
+	w[q + 13] = 0xe3510001u;				/* cmp r1, #1 */
+	w[q + 14] = 0x93a01000u;				/* movls r1, #0           3 or 4: overlay off */
+	w[q + 15] = 0x958c1004u;				/* strls r1, [r12, #4] */
+	w[q + 16] = 0x958c1008u;				/* strls r1, [r12, #8] */
+	w[q + 17] = 0x958c100cu;				/* strls r1, [r12, #0xc] */
+	w[q + 18] = arm_b(CB_AT(q + 18), CB_D2_EXIT);		/* b 0x177e28 */
+	w[q + 19] = 0xe3510002u;				/* idle: cmp r1, #2 */
+	w[q + 20] = 0x03a01000u;				/* moveq r1, #0           loading over: stock again */
+	w[q + 21] = 0x078c1104u;				/* streq r1, [r12, r4, lsl #2] */
+	w[q + 22] = arm_b(CB_AT(q + 22), CB_D2_NORMAL);		/* b 0x177e60 */
+	w[q + 23] = disp0;
+	w[q + 24] = CB_D2_STATE;
+}
+
+/* D3, the deck's length while the pads fill. The length
+ * getter 0xbd5a4 returns the database length (whole seconds × 1000) instead of the decoded one while 0x11d430(deck)
+ * (= 0xd4a60: ui::Player +0x2cc bit 4, "hot cue auto-load running") is 1: REMAIN is up to a second short until
+ * the last pad lights. D3 replaces that one call (0xbd670, r0 = deck) with a call here: while the mod fills the deck
+ * (cb_disp[deck] != 0, as D2) it answers 0, otherwise it goes on to 0xd4a60 (lr untouched, so it returns to
+ * 0xbd674). The other readers of the bit (0x135960 refuses a command, 0xc1874 load code, 0xe2bfc load states,
+ * 0x177d4c D2's own gate) keep rbp's answer. r12 is free at a call. */
+#define CB_D3_SITE	0xbd670u	/* bl 0x11d430 */
+#define CB_D3_ORIG	0xeb017f6eu
+#define CB_D3_FN	0xd4a60u
+#define CB_SQ_D3	112
+#define CB_CAVE_WORDS_D3 119
+__attribute__((unused)) static const struct cb_word cb_code_d3[] = {
+	{ 0xbd66c, 0xe1a00004 }, { CB_D3_SITE, CB_D3_ORIG }, { 0xbd674, 0xe3500001 },	/* mov r0, r4 / cmp r0, #1 */
+	{ 0x11d430, 0xeafedd8a },				/* b 0xd4a60 */
+	{ CB_D3_FN, 0xe92d4008 },				/* push {r3, lr} */
+};
+#define CB_CODE_D3_N (sizeof cb_code_d3 / sizeof cb_code_d3[0])
+__attribute__((unused)) static const uint32_t cb_cave_orig_d3[CB_CAVE_WORDS_D3 - CB_SQ_D3] = {
+	0xe3a00058, 0xe5c63000, 0xe5c23000, 0xebfeeac7, 0xe1a07000, 0xebffcfc1, 0xe3a03000,
+};
+
+static inline void cb_cave_build_d3(uint32_t *w, uint32_t disp0)	/* disp0 = &cb_disp[0] */
+{
+	unsigned q = CB_SQ_D3;
+	w[q + 0] = 0xe59fc010u;					/* ldr r12, [pc, #16] -> w[6] &cb_disp[0] */
+	w[q + 1] = 0xe79cc100u;					/* ldr r12, [r12, r0, lsl #2] */
+	w[q + 2] = 0xe35c0000u;					/* cmp r12, #0 */
+	w[q + 3] = arm_bcond(0x0, CB_AT(q + 3), CB_D3_FN);	/* beq 0xd4a60            not filling: rbp's answer */
+	w[q + 4] = 0xe3a00000u;					/* mov r0, #0             filling: not running */
+	w[q + 5] = 0xe12fff1eu;					/* bx lr */
+	w[q + 6] = disp0;
+}
+
+/* D4, the hot cue pad LEDs while the mod fills. The pad
+ * LED routine 0x22a76c(ui::Player, ledctx, id 17..20) takes, for a pad without the 0x2cc bit 0x20 path and with
+ * HotCueLed +0x10 <= 0 (the case during a load), its state +0x20: 1 (loading) -> flash 600 ms
+ * (0x230e8c mode 2), 2 (loaded) -> on (mode 1), else off (mode 0). The fill is faster than the flash cycle, so the
+ * flashing told nothing. D4 replaces the "cmp r2, #1" at 0x22a964 with a jump here: state 1 on a deck the mod fills
+ * (cb_led[deck], deck = ui::Player +0x26 - 1, set at C6 from the switch and at C1 from the fast decision) continues
+ * as "not 1, not 2" = off, like a pad without a hot cue; anything else exactly as rbp. r2 stays the state, r0/r1 are
+ * saved, r12 (rbp's 0 for the off arguments) is not touched. */
+#define CB_D4_SITE	0x22a964u	/* cmp r2, #1 */
+#define CB_D4_ORIG	0xe3520001u
+#define CB_D4_BACK	0x22a968u	/* beq 0x22a990 (flash) */
+#define CB_SQ_D4	119
+#define CB_CAVE_WORDS_D4 131
+__attribute__((unused)) static const struct cb_word cb_code_d4[] = {
+	{ 0x22a7fc, 0xda000057 },				/* ble 0x22a960: the only way in */
+	{ 0x22a960, 0xe5942020 }, { CB_D4_SITE, CB_D4_ORIG },	/* ldr r2, [r4, #0x20] / cmp r2, #1 */
+	{ CB_D4_BACK, 0x0a000008 }, { 0x22a96c, 0xe3520002 },	/* beq 0x22a990 / cmp r2, #2 */
+	{ 0x22a990, 0xe1a02004 }, { 0x22a994, 0xe3a0c002 },	/* flash: mov r2, r4 / mov r12, #2 */
+};
+#define CB_CODE_D4_N (sizeof cb_code_d4 / sizeof cb_code_d4[0])
+__attribute__((unused)) static const uint32_t cb_cave_orig_d4[CB_CAVE_WORDS_D4 - CB_SQ_D4] = {
+	0xe5847000, 0xe5c63000, 0xeaffffeb, 0xe59f0014, 0xeb0aab8f, 0xebfeed76, 0xe1a00007, 0xebfeed0b, 0xeafffff9,
+	0x01079cb0, 0x01079d20, 0x004787dc,
+};
+
+static inline void cb_cave_build_d4(uint32_t *w, uint32_t led0)	/* led0 = &cb_led[0] */
+{
+	unsigned q = CB_SQ_D4;
+	w[q + 0] = 0xe3520001u;					/* cmp r2, #1             rbp's test */
+	w[q + 1] = arm_bcond(0x1, CB_AT(q + 1), CB_D4_BACK);	/* bne 0x22a968           not loading: rbp */
+	w[q + 2] = 0xe92d0003u;					/* push {r0, r1} */
+	w[q + 3] = 0xe5d01026u;					/* ldrb r1, [r0, #0x26]   deck 1/2 */
+	w[q + 4] = 0xe59f0014u;					/* ldr r0, [pc, #20] -> w[11] &cb_led[0] */
+	w[q + 5] = 0xe2411001u;					/* sub r1, r1, #1 */
+	w[q + 6] = 0xe2011001u;					/* and r1, r1, #1 */
+	w[q + 7] = 0xe7900101u;					/* ldr r0, [r0, r1, lsl #2] */
+	w[q + 8] = 0xe3500000u;					/* cmp r0, #0             EQ: flash as rbp; NE: off */
+	w[q + 9] = 0xe8bd0003u;					/* pop {r0, r1} */
+	w[q + 10] = arm_b(CB_AT(q + 10), CB_D4_BACK);		/* b 0x22a968 (beq flash; else r2 = 1: off) */
+	w[q + 11] = led0;
+}
+
+/* The worker's queue: fill jobs and deferred reports in the order the fast pass produced them. The caller holds the
+ * queue lock. A full queue refuses (the caller then leaves that load to stock's own cancel-free path: see cb_req). */
+#define CB_Q 64
+enum { CB_FILL = 1, CB_REPORT = 2 };
+struct cb_ent {
+	uint8_t kind, deck, slot;	/* slot = cue number 1..4 */
+	int8_t code;			/* CB_REPORT: 0 / -1 / -2 as rbp's loop reports */
+	uint32_t pos;			/* CB_FILL: cue position (frames, as the slot gets it) */
+	uint32_t gen;			/* the slot's generation when queued; stale entries are dropped */
+	uint32_t handle;		/* CB_FILL: the reader's file handle when queued (track check) */
+	uint32_t tok;			/* CB_FILL: the load (cb_load_tok): the handle address can repeat across loads */
+};
+struct cb_queue { struct cb_ent e[CB_Q]; unsigned head, n; };
+
+static inline int cb_q_push(struct cb_queue *q, const struct cb_ent *e)
+{
+	if (q->n >= CB_Q) return 0;
+	q->e[(q->head + q->n) % CB_Q] = *e;
+	q->n++;
+	return 1;
+}
+static inline const struct cb_ent *cb_q_front(const struct cb_queue *q) { return q->n ? &q->e[q->head] : NULL; }
+static inline void cb_q_pop(struct cb_queue *q)
+{
+	if (!q->n) return;
+	q->head = (q->head + 1) % CB_Q;
+	q->n--;
+}
+
+/* Drop every queued entry of one deck (cancel), keeping the others in order. */
+static inline void cb_q_purge(struct cb_queue *q, unsigned deck)
+{
+	unsigned i, k = 0, n = q->n;
+	struct cb_ent t[CB_Q];
+	for (i = 0; i < n; i++) {
+		const struct cb_ent *e = &q->e[(q->head + i) % CB_Q];
+		if (e->deck != deck) t[k++] = *e;
+	}
+	for (i = 0; i < k; i++) q->e[i] = t[i];
+	q->head = 0;
+	q->n = k;
+}
+
+/* Per deck: which slots wait for the worker (bit n = cue n), and each slot's generation. */
+struct cb_deck { uint32_t pending; uint32_t gen[5]; };
+static inline int cb_stale(const struct cb_deck *d, const struct cb_ent *e) { return e->slot > 4 || d->gen[e->slot] != e->gen; }
+static inline uint32_t cb_cancel_all(struct cb_deck *d)	/* returns the slots that were pending */
+{
+	uint32_t p = d->pending;
+	unsigned i;
+	for (i = 0; i < 5; i++) d->gen[i]++;
+	d->pending = 0;
+	return p;
+}
+
+/* How the worker reads one cue: runs of [a, b) in calls of 'step' frames, latest start first, frames outside the slot's
+ * window dropped. 44.1 kHz (no resampler): the window itself in 4096-frame calls (bit-identical to stock's). With the
+ * resampler: stock's play stream pattern (cd_plan); a window that touches frame 0 is one run from 0, as the
+ * play stream already reads from there at load. */
+#define CB_STEP_DEC	4096u
+static inline unsigned cb_plan(uint32_t pos, uint32_t len, int has_res, struct cd_run *r, unsigned max, uint32_t *step)
+{
+	struct cd_win w;
+	uint32_t end;
+	cd_window(pos, len, &w);
+	if (!w.count || !max) return 0;
+	if (!has_res) {
+		*step = CB_STEP_DEC;
+		r[0].a = w.start;
+		r[0].b = w.start + w.count;
+		return 1;
+	}
+	*step = CD_STOCK_CHUNK;
+	if (w.start == 0) {
+		end = (w.count + CD_STOCK_CHUNK - 1) / CD_STOCK_CHUNK * CD_STOCK_CHUNK;
+		if (end > len) end = len;
+		r[0].a = 0;
+		r[0].b = end;
+		return 1;
+	}
+	return cd_plan(pos, len, -30, 0, r, max);
+}
+
+/* ---- WAVEFORM SCALE: the detail waveform follows each deck's tempo ----
+ * rbp draws each big waveform from scratch every frame: COL_FN (0x1cb58c) turns the snapshot's zoom (zoom x 100,
+ * +0x98) into the view's float zoom (wv +0x18, entries per column) and the playhead and track-end columns (wv +0xc,
+ * +0x10). The zoom comes from one global level (TS_LEVEL: 0..3) and the table TS_TABLE (1600 800 400 200); with Sync
+ * on, rbp multiplies the synced deck's by the ratio of the two tracks' original BPMs (0xe2150), once. With TEMPO,
+ * pos_hook writes zoom = table[level] / 100 x the deck's speed every frame (Sync's ratio replaced) and both columns
+ * for that zoom (pos_col, the formula COL_FN uses). Speed = 1 + the tempo the deck's Player plays at (0x6f5d4:
+ * Tempo +0x10, or Sync's +0x24 + +0x28 while Sync drives it), clamped to Sync's own 0.5 .. 2. Grid lines, cue and
+ * loop shading are per entry, so they follow. Beats 2-4 are drawn only while 0.5 <= zoom <= 4 (or < 8 if the other
+ * deck is <= 4); the sequence at TS_CAVE decides by the unscaled zoom instead while TEMPO is on (ts_tick). */
+#define TS_LEVEL	0x0107cf78u	/* rbp: waveform zoom level, 0 (widest) .. 4 (closest; any level above 3 = 100) */
+#define TS_TABLE	0x0039eb48u	/* rbp: zoom x 100 per level */
+#define TS_LEVELS	4u
+static const uint32_t ts_table_orig[TS_LEVELS] = { 1600, 800, 400, 200 };
+#define TS_PL_TEMPO	0xe8cu		/* Player: its Tempo object */
+#define TS_T_FRAC	0x10u		/* Tempo: float, the fader's tempo as a fraction (-0.0665 = -6.65 %) */
+#define TS_T_OWN	0x1du		/* Tempo: byte; != 0: the fraction above counts */
+#define TS_T_SYNC	0x2cu		/* Tempo: byte; != 0 (and OWN == 0): Sync's tempo, +0x24 + +0x28 */
+#define TS_T_SYNCT	0x24u
+#define TS_POS_END	0x60u		/* snapshot: the second position COL_FN turns into wv +0x10 (the track end) */
+#define TS_SPD_MIN		0.5f
+#define TS_SPD_MAX		2.0f
+#define TS_SITE		0x1cb234u	/* rbp 0x1cb104 (beat ticks): vmov.f32 s15, #0.5, first of the zoom test */
+#define TS_SITE_ORIG	0xeef67a00u
+#define TS_BACK		0x1cb238u	/* the next instruction (rbp's own test) */
+#define TS_DRAW		0x1cb254u	/* draw beats 2-4 */
+#define TS_SKIP		0x1cb198u	/* return without them */
+#define TS_CAVE		0x57f1cu	/* BJ_CAVE + 24 words: the free end of the never-called function */
+#define TS_CAVE_WORDS	9
+static const uint32_t ts_cave_orig[TS_CAVE_WORDS] = { 0xe59f0068u, 0xeb0a9769u, 0xe5960000u, 0xeafffff0u,
+						      0xe59fa05cu, 0xe5da3000u, 0xe3530000u, 0x1afffff7u, 0xe59f2050u };
+enum { TS_TICK_STOCK = 0, TS_TICK_DRAW = 1, TS_TICK_SKIP = 2 };
+
+/* r3 = *flag: 1 -> TS_DRAW, 2 -> TS_SKIP, else rbp's own instruction and on (r3 and the flags are free there). */
+static inline void ts_cave_build(uint32_t *w, uint32_t flag_addr)
+{
+	uint32_t a = TS_CAVE;
+	w[0] = 0xe59f3018u;				/* ldr r3, [pc, #24] -> w[8] */
+	w[1] = 0xe5933000u;				/* ldr r3, [r3] */
+	w[2] = 0xe3530001u;				/* cmp r3, #1 */
+	w[3] = arm_bcond(0x0, a + 12, TS_DRAW);		/* beq TS_DRAW */
+	w[4] = 0xe3530002u;				/* cmp r3, #2 */
+	w[5] = arm_bcond(0x0, a + 20, TS_SKIP);		/* beq TS_SKIP */
+	w[6] = TS_SITE_ORIG;				/* vmov.f32 s15, #0.5 */
+	w[7] = arm_b(a + 28, TS_BACK);			/* b TS_BACK */
+	w[8] = flag_addr;
+}
+
+/* The speed a deck's waveform is drawn for, from its Tempo object's words (as 0x6f5d4 picks them). */
+static inline float ts_speed(float frac, uint8_t own, uint8_t sync, float sync_t, float sync_o)
+{
+	float t = (!own && sync) ? sync_t + sync_o : frac, v = 1.0f + t;
+	if (!(v >= TS_SPD_MIN)) v = v > TS_SPD_MAX ? TS_SPD_MAX : TS_SPD_MIN;	/* also NaN -> TS_SPD_MIN */
+	if (v > TS_SPD_MAX) v = TS_SPD_MAX;
+	return v;
+}
+
+/* zoom x 100 for a level, as 0xe2150 picks it: the table for 0..3, 100 above (level 4 = the closest zoom, 1.0). */
+static inline uint32_t ts_base100(uint32_t level)
+{
+	return level < TS_LEVELS ? ts_table_orig[level] : 100u;
+}
+
+/* Exact waveform scroll. The playhead column is whole entries / zoom, and a
+ * picture lasts 2 refreshes (3 at 20 fps): at full zoom 150 entries/s x 33.6 ms = 5.04 columns per picture, drawn as
+ * 5 with a 6 every 25th picture (the "push and pull", 0.84 s per deck). With TEMPO every deck scrolls 150 / zoom base
+ * columns per second whatever its tempo, so zoom x refresh (ms) x 0.06 makes it exactly 5 (7.5 at 20 fps) at level 4
+ * and 2.5 / 1.25 / 0.625 / 0.3125 at the others. period_q8 = SCREEN SYNC's refresh model (us x 256), 0 = none yet:
+ * the nominal 16.80 ms. A model outside 16.6..17.0 ms: 1 (no change). */
+static inline float wx_factor(uint32_t period_q8)
+{
+	double ms = (double)(period_q8 ? period_q8 : SYNC_PERIOD_NOMINAL_Q8) / 256000.0;
+	if (ms < 16.6 || ms > 17.0) return 1.0f;
+	return (float)(ms * 0.06);
+}
+
+/* The column with hysteresis. With the rate exact, a deck's position can sit on a column
+ * boundary for half a minute, and tiny position noise then flips the column back and forth (steps of 4 and 6). Drawn = floor(col + phi), phi per deck: when the boundary comes within WX_EDGE of the
+ * position, phi moves it to the middle (same column this picture); phi stays within +-0.5, so a slow drift gives one
+ * clean catch-up column when it wraps, and noise smaller than WX_EDGE never shows. Starts as rbp's truncation. */
+struct wx_hy { double phi; int ok; };
+static inline double pos_colf(double ms, uint32_t count, float zoom)
+{
+	double e = ms / (20.0 / 3.0);
+	if (e < 0) e = 0;
+	if (e > count) e = count;
+	return e / (double)zoom;
+}
+
+/* The drawn column kept as a count. 49 looks at where the position sits inside a column, so noise that
+ * goes past its edge wraps around and reads as a move the other way (host test). Here the drawn column moves by the
+ * position's change rounded to whole columns (5 every picture at full zoom; a loop jump by the nearest whole number,
+ * so the waveform shifts by at most half a column there), and it is corrected by one column only when it has drifted
+ * more than 1 + m columns behind or m ahead of the position. Noise never accumulates (its changes cancel), so a deck
+ * shows no 4 or 6 unless the noise swings by more than 1 + 2m - 1 = 2m between two pictures, and a drift gives one
+ * catch-up column per column of drift. m = WX_EDGE (0.25). moves = corrections, wraps = resyncs (> 4
+ * columns off, e.g. the first picture after a load). */
+
+/* The hysteresis for every zoom level. A picture's step isn't always whole columns (2.5 at level 3); rounded to
+ * whole columns, noise would pick 2 or 3 at random instead of 2,3,2,3. So the steps are rounded to the
+ * level's own grid g = 100 / zoom base (1 at level 4, 0.5, 0.25, 0.125, 0.0625): p is the noise-free position on that
+ * grid and drawn = floor(p + phi0), phi0 putting p's grid halfway between column boundaries, so the step pattern is
+ * the exact one (5 / 2,3 / 1,1,1,2 / ...). nom = the expected step (5 g at 30 fps, 7.5 g at 20 fps). Kept within g/2 + m of the position by one grid step at a time between
+ * jumps; at a jump (step < -0.5 or > 8) put back on the position when off by more than g/2. A level change starts
+ * over. The window is centred on the position. */
+struct wx_hy4 { double p, phi0, last, g; int ok; uint32_t moves, wraps; };
+static inline void wx_hy4_start(struct wx_hy4 *h, double col, double g)
+{
+	h->p = col;
+	h->phi0 = g / 2.0 - fmod(col, g);
+	h->last = col;
+	h->g = g;
+	h->ok = 1;
+}
+static inline uint32_t wx_hyst4(struct wx_hy4 *h, double col, uint32_t max, double m, double g, double nom)
+{
+	double st, e, c, tol = 2.5 * g < 0.5 ? 2.5 * g : 0.5;
+	if (col < 0) col = 0;
+	if (!h->ok || h->g != g) {
+		wx_hy4_start(h, col, g);
+	} else {
+		st = col - h->last;
+		h->last = col;
+		/* playing at the exact rate: the expected step itself (at levels 0-1 a step is only 0.31-0.63 columns,
+		 * so noise would pass through the rounding); otherwise (jump, pause, bend) rounded to the grid */
+		h->p += fabs(st - nom) < tol ? nom : floor(st / g + 0.5) * g;
+		e = col - h->p;
+		if (st < -0.5 || st > 8.0) {
+			if (e > g / 2.0 || e < -g / 2.0) {
+				wx_hy4_start(h, col, g);
+				h->wraps++;
+			}
+		} else if (e > g / 2.0 + m) {
+			h->p += g;
+			h->moves++;
+		} else if (e < -(g / 2.0 + m)) {
+			h->p -= g;
+			h->moves++;
+		}
+	}
+	c = floor(h->p + h->phi0);
+	return c < 0 ? 0 : c > (double)max ? max : (uint32_t)c;
+}
+
+
+/* ---- EXACT BEAT TICKS ----
+ * rbp draws a beat tick in the column whose entry range holds the beat's entry (0x1cb104, a beat number per 1/150 s
+ * entry): at full zoom an entry is about a column, so a tick sits up to a column off the beat, and two decks whose
+ * entries the tempo stretches differently are off by different amounts. Here a beat's column comes from its time in the grid (PQTZ ms, bj_ms) and the
+ * playhead's exact column q: column = floor(ms * 0.15 / z - q + 268.5) (bar column x shows entries round(x z) ..
+ * round((x + 1) z), so on average y = x .. x + 1, as the playhead's column col = trunc(y)). Both bl's of the column loop
+ * go to tk_hook, which hands rbp's routine the one entry holding the beat in the beat's column and an empty range in
+ * every other: rbp still draws (red downbeat two columns wide, beats 2-4 light, its zoom rule, the state slot). */
+#define TK_SITE0	0x1cdee0u	/* bl 0x1cb104 in the column loop, deck 0 */
+#define TK_SITE1	0x1ce010u	/* the same, deck 1 */
+#define TK_SITE0_ORIG	0xebfff487u
+#define TK_SITE1_ORIG	0xebfff43bu
+#define TK_CAVE		0x57f50u	/* after HX_CAVE, in the never-called function (free up to 0x57f98) */
+#define TK_CAVE_WORDS	2
+#define TK_CAVE_ORIG0	0xebfed68du
+#define TK_CAVE_ORIG1	0xe1a09000u
+#define TK_O_BEATS	0x2ee14u	/* deck object + this: the beat number per entry (u8 array), [obj] the entry count */
+#define TK_MAX		512u		/* beats kept per deck (level 0 at 2x zoom and 200 BPM: ~380 in view) */
+#define TK_MARGIN	64		/* columns kept beyond each side, for a picture whose grid lock was busy */
+#define TK_W		536		/* WAVE_W */
+
+/* The playhead's exact column, noise-free: moves as wx_hyst4's p (the expected step, or the step rounded to the
+ * level's grid g), plus the offset to the measured column low-passed over ~32 pictures and taken over only once it
+ * is more than th g (so q doesn't dither a tick across a column boundary; the noise in columns shrinks with g, so the
+ * threshold does too: two decks' q apart by e put that share of their ticks a column apart); a jump or a level change starts over, an
+ * offset beyond g/2 + 1/4 (bend, jog) is taken at once. */
+struct tk_q { double q, off, last, g; int ok; uint32_t fixes, snaps, starts; };
+static inline void tk_q_start(struct tk_q *h, double col, double g)
+{
+	h->q = h->last = col;
+	h->off = 0;
+	h->g = g;
+	h->ok = 1;
+}
+static inline double tk_q_step(struct tk_q *h, double col, double g, double nom, double th)
+{
+	double st, e, tol = 2.5 * g < 0.5 ? 2.5 * g : 0.5;
+	if (col < 0) col = 0;
+	if (!h->ok || h->g != g) {
+		tk_q_start(h, col, g);
+		return h->q;
+	}
+	st = col - h->last;
+	if (st < -0.5 || st > 8.0) {
+		tk_q_start(h, col, g);
+		h->starts++;
+		return h->q;
+	}
+	h->last = col;
+	h->q += fabs(st - nom) < tol ? nom : floor(st / g + 0.5) * g;
+	e = col - h->q;
+	if (e > g / 2.0 + 0.25 || e < -(g / 2.0 + 0.25)) {
+		h->q = col;
+		h->off = 0;
+		h->snaps++;
+	} else {
+		h->off += (e - h->off) / 32.0;
+		if (h->off > th * g || h->off < -th * g) {
+			h->q += h->off;
+			h->off = 0;
+			h->fixes++;
+		}
+	}
+	return h->q;
+}
+
+/* floor for |x| < 2^31 with the VFP's conversion only. The library's floor() is compiler-rt's, built for soft float
+ * (4-5 software double operations, ~1 us on the RX), called two or three times a beat: the tick code took ~400 us a
+ * deck and picture at level 0 with it. The tick code uses this instead (TK_FLOOR). */
+static inline double tk_ifloor(double x)
+{
+	int32_t i = (int32_t)x;
+	return (double)(i - (x < (double)i));
+}
+#define TK_FLOOR(x) tk_ifloor(x)
+#define TK_E0(x) ((int64_t)(int32_t)tk_ifloor(x))
+
+/* A beat's screen column for its time t (ms), zoom z and playhead column q (may be off screen). */
+static inline int32_t tk_col(double t, double z, double q)
+{
+	double c = t * 0.15 / z - q + 268.5;
+	return c < -1e6 ? -1000000 : c > 1e6 ? 1000000 : (int32_t)TK_FLOOR(c);
+}
+
+/* The entry rbp marked for a beat at ms: the nonzero one nearest floor(ms * 0.15) within 2 (order 0, +1, -1, +2, -2),
+ * or -1. *off gets its distance. */
+static inline int64_t tk_entry(const uint8_t *beats, uint32_t count, uint32_t ms, int *off)
+{
+	int64_t e0 = TK_E0((double)ms * 0.15), k;
+	int d, o;
+	for (d = 0; d < 5; d++) {
+		o = d & 1 ? (d + 1) / 2 : -(d / 2);
+		k = e0 + o;
+		if (k >= 0 && k < (int64_t)count && beats[k]) {
+			*off = o;
+			return k;
+		}
+	}
+	return -1;
+}
+
+/* Beat i's time to a fraction of a ms: the grid holds whole ms (+-0.5 ms = +-0.075 column at full zoom, enough to
+ * put two decks' ticks a column apart for 5-10 % of the beats), but is mostly one tempo, rounded. The line through the
+ * beats i - w .. i + w (least squares; at the middle of a symmetric window that's their mean) gives the time back,
+ * if every one of them is within 0.75 ms of it; else a narrower window, at last the grid's own ms (tempo changes). */
+#define TK_FIT_W 16
+static inline double tk_time(const uint32_t *ms, uint32_t n, uint32_t i)
+{
+	uint32_t w = TK_FIT_W;
+	int32_t d;
+	if (i < w) w = i;
+	if (n - 1 - i < w) w = n - 1 - i;
+	for (; w >= 2; w /= 2) {
+		double m = 0, sl = 0, dd = 0;
+		int ok = 1;
+		for (d = -(int32_t)w; d <= (int32_t)w; d++) {
+			m += (double)ms[i + d];
+			sl += (double)d * ((double)ms[i + d] - (double)ms[i]);
+			dd += (double)d * d;
+		}
+		m /= 2.0 * w + 1.0;
+		sl /= dd;
+		for (d = -(int32_t)w; d <= (int32_t)w && ok; d++) {
+			double r = (double)ms[i + d] - m - sl * d;
+			ok = r <= 0.75 && r >= -0.75;
+		}
+		if (ok) return m;
+	}
+	return (double)ms[i];
+}
+
+
+/* rbp's routine at column col gets [e, e + 1) for the beat placed there, else an empty range (start, start): with
+ * rbp's downbeat flag set that still draws the downbeat's second column. The loop's columns ascend; a lower one than
+ * the last starts the walk over. */
+static inline int tk_range(const int16_t *px, const uint32_t *ent, uint32_t n, uint32_t *cur, uint32_t *last,
+			   uint32_t col, uint32_t *start, uint32_t *end)
+{
+	uint32_t i = *cur;
+	if (col < *last) i = 0;
+	*last = col;
+	while (i < n && (uint32_t)px[i] < col) i++;
+	*cur = i;
+	if (i < n && (uint32_t)px[i] == col) {
+		*start = ent[i];
+		*end = ent[i] + 1;
+		return 1;
+	}
+	*end = *start;
+	return 0;
+}
+
+/* tk_collect with the fitted times kept from the last picture (tk_time costs ~70 additions a beat: at
+ * level 0 ~120 beats in view per deck, ~1.5 points of gui_task without this). A beat reuses prev's time when prev
+ * has the same grid index with the same ms (prev ascending by index, as written here); else tk_time. *fits counts
+ * the fits made. */
+struct tk_beat2 { double t; uint32_t e, i, ms; };
+static inline uint32_t tk_collect2(const uint32_t *ms, uint32_t n, const uint8_t *beats, uint32_t count, double z,
+				   double q, int32_t lo, int32_t hi, struct tk_beat2 *out, uint32_t max, uint32_t *miss,
+				   int *full, uint32_t *offs, const struct tk_beat2 *prev, uint32_t nprev, uint32_t *fits)
+{
+	double a = ((double)lo - 268.5 + q) * z / 0.15, b = ((double)hi - 268.5 + q) * z / 0.15;
+	uint32_t l = 0, h = n, k = 0, i, j = 0;
+	int o;
+	int64_t e;
+	*full = 0;
+	while (l < h) {		/* first ms >= a */
+		uint32_t m = l + (h - l) / 2;
+		if ((double)ms[m] < a) l = m + 1; else h = m;
+	}
+	for (i = l; i < n && (double)ms[i] < b; i++) {
+		if (tk_col((double)ms[i], z, q) < lo - 1) continue;
+		if ((double)ms[i] * 0.15 + 2.0 >= (double)count) break;
+		if ((e = tk_entry(beats, count, ms[i], &o)) < 0) {
+			(*miss)++;
+			continue;
+		}
+		if (k == max) {
+			*full = 1;
+			break;
+		}
+		if (offs) offs[o + 2]++;
+		while (j < nprev && prev[j].i < i) j++;
+		if (j < nprev && prev[j].i == i && prev[j].ms == ms[i]) {
+			out[k].t = prev[j].t;
+		} else {
+			out[k].t = tk_time(ms, n, i);
+			(*fits)++;
+		}
+		out[k].i = i;
+		out[k].ms = ms[i];
+		out[k++].e = (uint32_t)e;
+	}
+	return k;
+}
+
+/* tk_place for tk_beat2. */
+static inline uint32_t tk_place2(const struct tk_beat2 *b, uint32_t n, const uint8_t *beats, uint32_t count, double z,
+				 double q, int16_t *px, uint32_t *ent)
+{
+	uint32_t i, k = 0;
+	for (i = 0; i < n; i++) {
+		int32_t c = tk_col(b[i].t, z, q);
+		if (c < 0 || c >= TK_W || b[i].e >= count || !beats[b[i].e]) continue;
+		px[k] = (int16_t)c;
+		ent[k++] = b[i].e;
+	}
+	return k;
+}
+
+/* The tick rule by the unscaled zoom (zoom x 100 from the table): rbp's own for an unscaled deck. */
+static inline int ts_tick_for(uint32_t base100)
+{
+	return base100 >= 50 && base100 <= 400 ? TS_TICK_DRAW : TS_TICK_SKIP;
+}
+
+
+/* Settings file key waveform-scale=tempo|track, written only for TEMPO (older builds skip unknown keys). */
+static inline int ts_settings_parse(const char *txt, size_t n)
+{
+	const char *p = txt, *end = txt + n;
+	int on = 0;
+	while (p < end) {
+		const char *eol = memchr(p, '\n', (size_t)(end - p));
+		if (!eol) eol = end;
+		if (eol - p > 15 && !strncmp(p, "waveform-scale=", 15)) {
+			if (xdj_word(p + 15, eol, "tempo")) on = 1;
+			else if (xdj_word(p + 15, eol, "track")) on = 0;
+		}
+		p = eol + 1;
+	}
+	return on;
+}
+
+static inline int ts_settings_format(int on, char *out, size_t n)
+{
+	return on ? snprintf(out, n, "waveform-scale=tempo\n") : (n ? (out[0] = 0, 0) : 0);
+}
+
+
+/* ---- Browser preview (xdjmod.c pv_*) ----
+ * Holding TAG TRACK in the browser or TAG LIST plays the highlighted track in the headphones; the browse knob skips
+ * while held. The pure parts live here: the export.pdb track lookup, the browse object's
+ * row under the cursor, the key state machine and the headphone mix. */
+
+/* rekordbox export.pdb (DeviceSQL, the layout crate-digger documents; tools/pdb_tracks.py is the prototype). The
+ * reader callback reads n bytes at off and returns 1, else 0. Only the track table (type 0) is walked. */
+typedef int (*pdb_read_fn)(void *ctx, uint32_t off, void *buf, uint32_t n);
+#define PDB_TITLE_MAX 256u
+#define PDB_PATH_MAX 512u
+struct pdb_track {
+	uint32_t id;
+	uint32_t title_n;		/* UTF-16 units in title */
+	uint16_t title[PDB_TITLE_MAX];
+	char path[PDB_PATH_MAX];	/* UTF-8, from the stick's root ("/Contents/...") */
+};
+
+static inline uint16_t pdb_u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+static inline uint32_t pdb_u32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+/* A DeviceSQL string at page offset o as UTF-16 units (to out, at most max); returns the count, -1 if malformed. */
+static inline int pdb_str16(const uint8_t *pg, uint32_t psz, uint32_t o, uint16_t *out, uint32_t max)
+{
+	uint32_t b, n, i, k = 0;
+	if (o >= psz) return -1;
+	b = pg[o];
+	if (b & 1) {			/* short ASCII: length in the kind byte */
+		n = (b >> 1);
+		if (n < 1 || o + n > psz) return -1;
+		for (i = 1; i < n && k < max; i++) out[k++] = pg[o + i];
+		return (int)k;
+	}
+	if (o + 4 > psz) return -1;
+	n = pdb_u16(pg + o + 1);	/* total length with the 4-byte header */
+	if (n < 4 || o + n > psz) return -1;
+	if (b == 0x40) {
+		for (i = 4; i < n && k < max; i++) out[k++] = pg[o + i];
+		while (k && out[k - 1] == 0) k--;
+		return (int)k;
+	}
+	if (b == 0x90) {
+		for (i = 4; i + 1 < n && k < max; i += 2) out[k++] = pdb_u16(pg + o + i);
+		while (k && out[k - 1] == 0) k--;
+		return (int)k;
+	}
+	return -1;
+}
+
+/* UTF-16 units to UTF-8 (surrogate pairs joined, lone ones dropped); returns the length, 0 if it doesn't fit. */
+static inline size_t pdb_utf8(const uint16_t *u, uint32_t n, char *out, size_t max)
+{
+	size_t o = 0;
+	uint32_t i;
+	for (i = 0; i < n; i++) {
+		uint32_t c = u[i];
+		if (c >= 0xd800 && c < 0xdc00 && i + 1 < n && u[i + 1] >= 0xdc00 && u[i + 1] < 0xe000) {
+			c = 0x10000 + ((c - 0xd800) << 10) + (u[i + 1] - 0xdc00);
+			i++;
+		} else if (c >= 0xd800 && c < 0xe000) continue;
+		if (c == 0) return 0;
+		if (c < 0x80) { if (o + 1 >= max) return 0; out[o++] = (char)c; }
+		else if (c < 0x800) { if (o + 2 >= max) return 0; out[o++] = (char)(0xc0 | c >> 6); out[o++] = (char)(0x80 | (c & 0x3f)); }
+		else if (c < 0x10000) {
+			if (o + 3 >= max) return 0;
+			out[o++] = (char)(0xe0 | c >> 12);
+			out[o++] = (char)(0x80 | ((c >> 6) & 0x3f));
+			out[o++] = (char)(0x80 | (c & 0x3f));
+		} else {
+			if (o + 4 >= max) return 0;
+			out[o++] = (char)(0xf0 | c >> 18);
+			out[o++] = (char)(0x80 | ((c >> 12) & 0x3f));
+			out[o++] = (char)(0x80 | ((c >> 6) & 0x3f));
+			out[o++] = (char)(0x80 | (c & 0x3f));
+		}
+	}
+	if (o >= max) return 0;
+	out[o] = 0;
+	return o;
+}
+
+/* Finds track id in the track table; page = a buffer of PDB_MAX_PAGE bytes. 1 = found (t filled), 0 = not there,
+ * -1 = not a readable export.pdb. *pages counts the pages read. */
+#define PDB_MAX_PAGE 65536u
+static inline int pdb_find_track(pdb_read_fn rd, void *ctx, uint8_t *page, uint32_t id, struct pdb_track *t,
+				 uint32_t *pages)
+{
+	uint8_t h[0x1c + 16 * 64];
+	uint32_t psz, ntab, i, first = 0, last = 0, pg, guard;
+	int have = 0;
+	*pages = 0;
+	if (!rd(ctx, 0, h, 0x1c)) return -1;
+	psz = pdb_u32(h + 4);
+	ntab = pdb_u32(h + 8);
+	if (psz < 512 || psz > PDB_MAX_PAGE || (psz & (psz - 1)) || ntab == 0 || ntab > 64) return -1;
+	if (!rd(ctx, 0x1c, h + 0x1c, 16 * ntab)) return -1;
+	for (i = 0; i < ntab; i++)
+		if (pdb_u32(h + 0x1c + 16 * i) == 0) {
+			first = pdb_u32(h + 0x1c + 16 * i + 8);
+			last = pdb_u32(h + 0x1c + 16 * i + 12);
+			have = 1;
+			break;
+		}
+	if (!have) return -1;
+	for (pg = first, guard = 0; guard < (1u << 20); guard++) {
+		uint32_t ptype, nxt, nrows, nrs, nrl, r;
+		if (!rd(ctx, pg * psz, page, psz)) return -1;
+		(*pages)++;
+		ptype = pdb_u32(page + 8);
+		nxt = pdb_u32(page + 12);
+		nrs = page[24];
+		nrl = pdb_u16(page + 34);
+		nrows = nrl > nrs && nrl != 0x1fff ? nrl : nrs;
+		if (ptype == 0 && !(page[27] & 0x40))
+			for (r = 0; r < nrows; r++) {
+				uint32_t g = r / 16, k = r % 16, gend, ro;
+				if (g * 0x24 + 6 + 2 * k + 0x28 > psz) break;
+				gend = psz - g * 0x24;
+				if (!((pdb_u16(page + gend - 4) >> k) & 1)) continue;
+				ro = 0x28 + pdb_u16(page + gend - 6 - 2 * k);
+				if (ro + 94 + 42 > psz) continue;
+				if (pdb_u32(page + ro + 72) == id) {
+					uint16_t pu[PDB_PATH_MAX];
+					int tn = pdb_str16(page, psz, ro + pdb_u16(page + ro + 94 + 34), t->title, PDB_TITLE_MAX);
+					int pn = pdb_str16(page, psz, ro + pdb_u16(page + ro + 94 + 40), pu, PDB_PATH_MAX);
+					if (tn < 0 || pn <= 0 || !pdb_utf8(pu, (uint32_t)pn, t->path, sizeof t->path)) return 0;
+					t->id = id;
+					t->title_n = (uint32_t)tn;
+					return 1;
+				}
+			}
+		if (pg == last || nxt == 0) break;
+		pg = nxt;
+	}
+	return 0;
+}
+
+/* rbp's browse object (rbp 2.21): a pointer at 0x10e4e48 to
+ * 0x2f988 bytes (allocated at 0x1542e0). +4 = the device being browsed; per device a stack of 12 levels (0x41c each,
+ * from +0x19b28 + 0x3150 * dev, current level at +0x5904 + 4 * dev): level entry +4 = index of the window's first row,
+ * +8 = the cursor inside the window (0x1d3118 adds them for the load request). The window's rows: count at
+ * +0xc2e4 + 0x14cc * dev, then up to 10 records of 532 bytes: +0 track ID, +0x14 the shown text (UTF-16LE) (0x1e4f6c
+ * reads them this way for the load). */
+#define PV_BR_PTR	0x10e4e48u
+#define PV_BR_SIZE	0x2f988u
+#define PV_BR_DEV	0x4u
+#define PV_BR_DEVS	7u
+#define PV_BR_LEVEL	0x5904u
+#define PV_BR_STACK	0x19b28u	/* 0x19800 + 0x328 (0x1d3118, 0x1e4f9c) */
+#define PV_BR_DEVSZ	0x3150u
+#define PV_BR_LVSZ	0x41cu
+#define PV_BR_LEVELS	12u
+#define PV_BR_ROWS	0xc2e4u
+#define PV_BR_ROWSZ	0x14ccu
+#define PV_BR_REC	532u
+#define PV_BR_RECS	10u
+#define PV_BR_TEXT	0x14u
+typedef int (*pv_word_fn)(void *ctx, uint32_t a, uint32_t *v);
+struct pv_row { uint32_t obj, dev, level, top, cursor, count, rec, id; };
+/* The record under the cursor: 1 = r filled, 0 = nothing sensible there (reason in *why). */
+static inline int pv_row_at_cursor(pv_word_fn w, void *ctx, struct pv_row *r, const char **why)
+{
+	uint32_t e;
+	memset(r, 0, sizeof *r);
+	*why = "browse object";
+	if (!w(ctx, PV_BR_PTR, &r->obj) || r->obj < 0x10000u || r->obj > 0xffffffffu - PV_BR_SIZE) return 0;
+	*why = "device";
+	if (!w(ctx, r->obj + PV_BR_DEV, &r->dev) || r->dev >= PV_BR_DEVS) return 0;
+	*why = "level";
+	if (!w(ctx, r->obj + PV_BR_LEVEL + 4 * r->dev, &r->level) || r->level >= PV_BR_LEVELS) return 0;
+	e = r->obj + PV_BR_STACK + PV_BR_DEVSZ * r->dev + PV_BR_LVSZ * r->level;
+	*why = "cursor";
+	if (!w(ctx, e + 4, &r->top) || !w(ctx, e + 8, &r->cursor)) return 0;
+	*why = "rows";
+	if (!w(ctx, r->obj + PV_BR_ROWS + PV_BR_ROWSZ * r->dev, &r->count) || r->count > PV_BR_RECS) return 0;
+	*why = "cursor outside the rows";
+	if (r->cursor >= r->count) return 0;
+	r->rec = r->obj + PV_BR_ROWS + PV_BR_ROWSZ * r->dev + 4 + PV_BR_REC * r->cursor;
+	*why = "track ID";
+	if (!w(ctx, r->rec, &r->id) || r->id == 0) return 0;
+	*why = "";
+	return 1;
+}
+
+/* TAG LIST: its own window in the same object, same record format. Level entry
+ * at +0x2cb40: +0 total tracks, +4 window top, +8 cursor in the window;
+ * visible rows: count at +0x17190, records from +0x17194. dev = PV_TL_DEV (the stick isn't known: both are tried). */
+#define PV_TL_ENTRY	0x2cb40u
+#define PV_TL_ROWS	0x17190u
+#define PV_TL_DEV	0xffu
+static inline int pv_tl_row(pv_word_fn w, void *ctx, struct pv_row *r, const char **why)
+{
+	memset(r, 0, sizeof *r);
+	r->dev = PV_TL_DEV;
+	*why = "browse object";
+	if (!w(ctx, PV_BR_PTR, &r->obj) || r->obj < 0x10000u || r->obj > 0xffffffffu - PV_BR_SIZE) return 0;
+	*why = "tag list cursor";
+	if (!w(ctx, r->obj + PV_TL_ENTRY + 4, &r->top) || !w(ctx, r->obj + PV_TL_ENTRY + 8, &r->cursor)) return 0;
+	*why = "tag list rows";
+	if (!w(ctx, r->obj + PV_TL_ROWS, &r->count) || r->count > PV_BR_RECS) return 0;
+	*why = "cursor outside the rows";
+	if (r->cursor >= r->count) return 0;
+	r->rec = r->obj + PV_TL_ROWS + 4 + PV_BR_REC * r->cursor;
+	*why = "track ID";
+	if (!w(ctx, r->rec, &r->id) || r->id == 0) return 0;
+	*why = "";
+	return 1;
+}
+
+/* The row's text against the pdb title: equal, or (rbp cuts long titles) the shorter one a prefix of at least 32 units. */
+static inline int pv_title_match(const uint16_t *row, uint32_t rn, const uint16_t *title, uint32_t tn)
+{
+	uint32_t i, n = rn < tn ? rn : tn;
+	if (n == 0) return 0;
+	for (i = 0; i < n; i++)
+		if (row[i] != title[i]) return 0;
+	return rn == tn || n >= 32;
+}
+
+/* Key state machine. The key hook (rbp's posting thread) and the preview thread change it with compare-and-swap. */
+enum { PV_IDLE = 0, PV_HELD, PV_STARTING, PV_PLAYING, PV_FAILED };
+#define PV_HOLD_US	200000u	/* a press this long is a hold (0.2 s) */
+#define PV_SKIP_S	4u	/* one rotary step */
+#define PV_KEY_ROT	0x4205u	/* the browse rotary: act 3 = turn (a = steps), 0/2 = push/release */
+enum { PV_ACT_PRESS = 0, PV_ACT_RELEASE = 2, PV_ACT_TURN = 3 };
+/* What the hook does with one key event (posting thread only). */
+enum { PV_PASS = 0, PV_SWALLOW, PV_REPLAY };	/* REPLAY: post the held press, then this release */
+
+
+/* TAG TRACK is the preview button (next to the browse knob: preview and skip with one
+ * hand), and only while the browser shows: rbp's LED frame byte 11 bit 0x80 = BROWSE lit (0x40 = TAG
+ * LIST). pv_held holds PV_TAG_HELD | instance (never 0).
+ * Elsewhere TAG TRACK passes untouched; in the browser a tap is replayed at the release (it tags, a little later). */
+#define PV_KEY_TAG	0x420bu	/* TAG TRACK/REMOVE (console "tagtrack") */
+#define PV_TAG_HELD	0x100u
+#define PV_LED_BROWSE_BYTE	11
+#define PV_LED_BROWSE_BIT	0x80u
+#define PV_LED_TAGLIST_BIT	0x40u	/* TAG LIST lit (previews there too) */
+static inline int pv_key_decide_tag(volatile int *state, volatile uint32_t *held_inst, volatile int *skip, uint32_t code,
+				    uint32_t act, uint32_t inst, int32_t a, int browsing)
+{
+	uint32_t me = PV_TAG_HELD | (inst & 0xffu);
+	if (code == PV_KEY_TAG) {
+		if (act == PV_ACT_PRESS) {
+			int idle = PV_IDLE;
+			if (browsing && __atomic_load_n(held_inst, __ATOMIC_ACQUIRE) == 0 &&
+			    __atomic_compare_exchange_n(state, &idle, PV_HELD, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+				__atomic_store_n(held_inst, me, __ATOMIC_RELEASE);
+				return PV_SWALLOW;
+			}
+			return PV_PASS;
+		}
+		if (act == PV_ACT_RELEASE && __atomic_load_n(held_inst, __ATOMIC_ACQUIRE) == me) {
+			int st = PV_HELD;
+			__atomic_store_n(held_inst, 0u, __ATOMIC_RELEASE);
+			if (__atomic_compare_exchange_n(state, &st, PV_IDLE, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+				return PV_REPLAY;	/* a tap: it tags after all */
+			st = PV_FAILED;
+			if (__atomic_compare_exchange_n(state, &st, PV_IDLE, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+				return PV_REPLAY;	/* held, nothing to preview: TAG TRACK's own function */
+			return PV_SWALLOW;		/* STARTING / PLAYING: the preview thread stops and goes IDLE */
+		}
+		return __atomic_load_n(held_inst, __ATOMIC_ACQUIRE) == me ? PV_SWALLOW : PV_PASS;
+	}
+	if (code == PV_KEY_ROT && __atomic_load_n(held_inst, __ATOMIC_ACQUIRE) != 0) {
+		int st = __atomic_load_n(state, __ATOMIC_ACQUIRE);
+		if (st == PV_STARTING || st == PV_PLAYING) {
+			if (act == PV_ACT_TURN) __atomic_fetch_add(skip, a, __ATOMIC_ACQ_REL);
+			return PV_SWALLOW;
+		}
+	}
+	return PV_PASS;
+}
+/* the stick to look in first: the browse object's device 1 is USB2; anything else tries USB1 first */
+static inline uint32_t pv_stick_first(uint32_t dev) { return dev == 1 ? 2u : 1u; }
+
+/* Utility PREVIEW CUE LEVEL: OFF or -12..+12 dB in 3 dB steps; 0 dB = a track cued with
+ * its TRIM at 12 o'clock. Settings key "preview-cue=off|-12|-9|...|0|...|+12". */
+#define PV_LEVELS	10
+#define PV_LEVEL_0DB	5
+static inline int pv_level_db(int sel) { return sel >= 1 && sel < PV_LEVELS ? -12 + 3 * (sel - 1) : 0; }
+static inline int pv_settings_parse(const char *txt, size_t n, int def)
+{
+	const char *p = txt, *end = txt + n;
+	int sel = def;
+	while (p < end) {
+		const char *eol = memchr(p, '\n', (size_t)(end - p));
+		if (!eol) eol = end;
+		if (eol - p > 12 && !strncmp(p, "preview-cue=", 12)) {
+			const char *v = p + 12;
+			if (xdj_word(v, eol, "off")) sel = 0;
+			else {
+				char b[8];
+				size_t l = (size_t)(eol - v);
+				int db, k;
+				char *e;
+				while (l && (v[l - 1] == ' ' || v[l - 1] == '\r')) l--;
+				if (l > 0 && l < sizeof b) {
+					memcpy(b, v, l);
+					b[l] = 0;
+					db = (int)strtol(b, &e, 10);
+					if (*e == 0 && db >= -12 && db <= 12 && db % 3 == 0)
+						for (k = 1; k < PV_LEVELS; k++)
+							if (pv_level_db(k) == db) sel = k;
+				}
+			}
+		}
+		p = eol + 1;
+	}
+	return sel;
+}
+static inline int pv_settings_format(int sel, char *out, size_t n)
+{
+	if (sel <= 0 || sel >= PV_LEVELS) return snprintf(out, n, "preview-cue=off\n");
+	return pv_level_db(sel) ? snprintf(out, n, "preview-cue=%+d\n", pv_level_db(sel)) : snprintf(out, n, "preview-cue=0\n");
+}
+
+/* The audio side: a single-producer single-consumer ring of stereo float frames (preview thread writes, rbp's audio
+ * thread reads) and the mix into the headphone buffer. */
+#define PV_RING		65536u		/* frames, 1.49 s */
+#define PV_FADE		441u		/* frames: 10 ms fade in / out */
+struct pv_ring { float *buf; volatile uint32_t w, r; };
+static inline uint32_t pv_ring_fill(const struct pv_ring *q)
+{
+	return __atomic_load_n(&q->w, __ATOMIC_ACQUIRE) - __atomic_load_n(&q->r, __ATOMIC_ACQUIRE);
+}
+
+/* The preview like a third cued deck: added to the headphone signal instead of replacing it
+ * (rbp adds cued channels the same way). split: mono (L+R)/2 on the left (cue) side only. Clamped to +-1. */
+static inline int pv_mix_block_add(struct pv_ring *q, float *out, unsigned n, int play, float *g, float gain, int split,
+				   uint32_t *under)
+{
+	uint32_t have, used = 0, r;
+	unsigned i;
+	float step = 1.0f / (float)PV_FADE;
+	if (!play && *g <= 0.0f) return 1;
+	have = pv_ring_fill(q);
+	r = __atomic_load_n(&q->r, __ATOMIC_RELAXED);
+	for (i = 0; i < n; i++) {
+		float pl = 0.0f, pr = 0.0f, gg;
+		if (play) { *g += step; if (*g > 1.0f) *g = 1.0f; }
+		else { *g -= step; if (*g < 0.0f) *g = 0.0f; }
+		if (used < have) {
+			uint32_t k = (r + used) & (PV_RING - 1);
+			pl = q->buf[2 * k] * gain;
+			pr = q->buf[2 * k + 1] * gain;
+			used++;
+		} else if (play) (*under)++;
+		gg = *g;
+		if (split) {
+			float v = out[2 * i] + 0.5f * (pl + pr) * gg;
+			out[2 * i] = v > 1.0f ? 1.0f : v < -1.0f ? -1.0f : v;
+		} else {
+			float vl = out[2 * i] + pl * gg, vr = out[2 * i + 1] + pr * gg;
+			out[2 * i] = vl > 1.0f ? 1.0f : vl < -1.0f ? -1.0f : vl;
+			out[2 * i + 1] = vr > 1.0f ? 1.0f : vr < -1.0f ? -1.0f : vr;
+		}
+	}
+	__atomic_store_n(&q->r, r + used, __ATOMIC_RELEASE);
+	return 0;
 }
 
 #endif

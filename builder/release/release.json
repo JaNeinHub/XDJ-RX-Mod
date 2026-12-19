@@ -1,9 +1,9 @@
 {
-  "name": "XDJRX-MOD 1.0",
-  "pageVersion": "1.0.1",
-  "title": "stock rbp 2.21 + libxdjmod (EVENT 3c)",
-  "libName": "libxdjmod.so, EVENT 3c",
-  "testedAs": "the EVENT 3c archive",
+  "name": "XDJRX-MOD 2.0",
+  "pageVersion": "2.0",
+  "title": "stock rbp 2.21 + libxdjmod 2.0",
+  "libName": "libxdjmod.so, 2.0",
+  "testedAs": "the 2.0 archive",
   "date": {
     "y": 2026,
     "mo": 11,
@@ -12,37 +12,45 @@
     "mi": 0,
     "s": 0
   },
-  "zipName": "XDJRX-MOD-1.0-files.zip",
+  "zipName": "XDJRX-MOD-2.0-files.zip",
   "lib": {
-    "size": 80872,
-    "md5": "05d4eb4d18b900d3f5cd8a63ff9d5354"
+    "size": 137504,
+    "md5": "cd823303a38ffd24e79e63b3a179ffda"
   },
-  "modTarMd5": "4199c0e380a49f7e890305f41754bf9b",
+  "modTarMd5": "a843dc37d66f6bccf68c59f524653a93",
   "modArchive": {
-    "size": 2171154,
-    "md5": "b02859581da55e7637dc9bedbc740986"
+    "size": 2203169,
+    "md5": "b3c49bd363452358a3e3caa9ff9aeed0"
   },
+  "r1Title": "XDJRX-MOD 1.0 restore R1: Pioneer original pioneer.tar.gz 2.21",
+  "acceptAlso": [
+    {
+      "name": "XDJRX-MOD 1.0",
+      "size": 2171154,
+      "md5": "b02859581da55e7637dc9bedbc740986"
+    }
+  ],
   "aplOld": "\t\t/root/pioneer/rbp &\n",
-  "aplNew": "\t\t# XDJMOD: library (Utility entries, cue modes, meter, mono, health log in xdjmod-capture on a stick)\n\t\t# safe start: the previous start didn't run 60 s healthy (hung, or switched off early) -> no library this time\n\t\tif [ -e /root/rbp/xdjmod-starting ]; then\n\t\t\trm -f /root/rbp/xdjmod-starting\n\t\t\tsync\n\t\t\techo \"safe start: no library\" > /dev/shm/xdjmod-mode\n\t\t\t( /root/pioneer/rbp > /dev/shm/rbp_console.txt 2>&1; echo \"rbp ended: $? at $(cut -d' ' -f1 /proc/uptime)\" >> /dev/shm/rbp_exit.txt ) &\n\t\telse\n\t\t\techo 1 > /root/rbp/xdjmod-starting\n\t\t\tsync\n\t\t\techo \"library\" > /dev/shm/xdjmod-mode\n\t\t\t( LD_PRELOAD=/root/pioneer/libxdjmod.so XDJMOD_SWITCH=/root/rbp/xdjmod-hpmode XDJMOD_STARTING=/root/rbp/xdjmod-starting XDJMOD_OUT=scan:xdjmod-capture XDJMOD_STATE=/tmp/xdjmod-state /root/pioneer/rbp > /dev/shm/rbp_console.txt 2>&1; echo \"rbp ended: $? at $(cut -d' ' -f1 /proc/uptime)\" >> /dev/shm/rbp_exit.txt ) &\n\t\tfi\n",
+  "aplNew": "\t\t# XDJRX-MOD: library (UTILITY settings, waveforms, beat jump; log in xdjmod-capture on a stick)\n\t\t# safe start: the previous start didn't run 60 s healthy (hung, or switched off early) -> no library this time;\n\t\t# the library only runs once its marker is written (else a crash couldn't be caught)\n\t\tif [ \"$(gpio -i 5 31 2>/dev/null)\" = \"0\" ]; then\n\t\t\trm -f /root/rbp/xdjmod-starting\n\t\t\tsync\n\t\t\techo \"safe start: rekordbox held, no library\" > /dev/shm/xdjmod-mode\n\t\t\t( /root/pioneer/rbp > /dev/shm/rbp_console.txt 2>&1; echo \"rbp ended: $? at $(cut -d' ' -f1 /proc/uptime)\" >> /dev/shm/rbp_exit.txt ) &\n\t\telif [ -e /root/rbp/xdjmod-starting ]; then\n\t\t\trm -f /root/rbp/xdjmod-starting\n\t\t\tsync\n\t\t\techo \"safe start: no library\" > /dev/shm/xdjmod-mode\n\t\t\t( /root/pioneer/rbp > /dev/shm/rbp_console.txt 2>&1; echo \"rbp ended: $? at $(cut -d' ' -f1 /proc/uptime)\" >> /dev/shm/rbp_exit.txt ) &\n\t\telif { echo 1 > /root/rbp/xdjmod-starting; } 2>/dev/null && sync && [ -s /root/rbp/xdjmod-starting ]; then\n\t\t\techo \"library\" > /dev/shm/xdjmod-mode\n\t\t\t( LD_PRELOAD=/root/pioneer/libxdjmod.so XDJMOD_SWITCH=/root/rbp/xdjmod-hpmode XDJMOD_STARTING=/root/rbp/xdjmod-starting XDJMOD_OUT=scan:xdjmod-capture XDJMOD_STATE=/tmp/xdjmod-state /root/pioneer/rbp > /dev/shm/rbp_console.txt 2>&1; echo \"rbp ended: $? at $(cut -d' ' -f1 /proc/uptime)\" >> /dev/shm/rbp_exit.txt ) &\n\t\telse\n\t\t\techo \"safe start: marker not written, no library\" > /dev/shm/xdjmod-mode\n\t\t\t( /root/pioneer/rbp > /dev/shm/rbp_console.txt 2>&1; echo \"rbp ended: $? at $(cut -d' ' -f1 /proc/uptime)\" >> /dev/shm/rbp_exit.txt ) &\n\t\tfi\n",
   "fwUrl": "https://support.alphatheta.com/en-US/articles/23880151048345?product=4416579218841",
   "gplUrl": "https://www.pioneerdj.com/en/support/open-source-code-distribution/gnu-open-source-license/",
   "sourceUrl": "https://github.com/JaNeinHub/XDJ-RX-Mod",
   "screens": {
     "install": {
       "working": [
-        "XDJRX-MOD 1.0: install",
+        "XDJRX-MOD 2.0: install",
         "Checking ... do not switch off."
       ],
       "writing": [
-        "XDJRX-MOD 1.0: install",
+        "XDJRX-MOD 2.0: install",
         "Writing ... do not switch off."
       ],
       "done": [
-        "XDJRX-MOD 1.0 installed.",
+        "XDJRX-MOD 2.0 installed.",
         "Turn the power off/on."
       ],
       "already": [
-        "XDJRX-MOD 1.0 was already installed.",
+        "XDJRX-MOD 2.0 was already installed.",
         "Nothing written. Turn the power off/on."
       ]
     },

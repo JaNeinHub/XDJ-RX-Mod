@@ -145,7 +145,7 @@ def main():
 	exp = os.path.join(HERE, 'expected.json')
 	expected = json.loads(read('expected.json')) if os.path.exists(exp) else {}
 	release = {k: rel[k] for k in ('name', 'title', 'libName', 'testedAs', 'date', 'zipName', 'lib', 'modTarMd5',
-								   'modArchive')}
+								   'modArchive', 'acceptAlso', 'r1Title')}
 	assets = {
 		'release': release,
 		'lib': base64.b64encode(lib).decode(),

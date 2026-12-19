@@ -207,7 +207,8 @@ XRM.build = (function () {
 				note('mod app archive: ' + s.mod.length + ' bytes, md5 ' + r.modArchive.md5 + ' (= ' + r.testedAs + ')');
 			}],
 			['Building the install file', () => {
-				const accept = PIONEER.stockArchive.size + ':' + PIONEER.stockArchive.md5;
+				// over Pioneer's 2.21 app and the earlier releases' archives (release.json, acceptAlso); R1 for anything else
+				const accept = [PIONEER.stockArchive].concat(r.acceptAlso || []).map((a) => a.size + ':' + a.md5).join(' ');
 				const iso = updateImage(s.mod, targetConf(r.name + ': ' + r.title, s.mod, accept),
 					Object.assign({}, A().screens.install, A().screens.fail));
 				s.out.install = XRM.upd.make(s.keys, iso, s.tag);
@@ -216,7 +217,8 @@ XRM.build = (function () {
 				note('install/XDJRX.UPD: ' + s.out.install.length + ' bytes, md5 ' + XRM.hash.md5(s.out.install));
 			}],
 			['Building restore file R1', () => {
-				const iso = updateImage(s.stock, targetConf(r.name + ' restore R1: Pioneer original pioneer.tar.gz 2.21', s.stock, 'any'),
+				// r1Title: R1 stays the same file from release to release (its title is only shown in the stick's log)
+				const iso = updateImage(s.stock, targetConf(r.r1Title || r.name + ' restore R1: Pioneer original pioneer.tar.gz 2.21', s.stock, 'any'),
 					Object.assign({}, A().screens.restore, A().screens.fail));
 				s.out.r1 = XRM.upd.make(s.keys, iso, s.tag);
 				const back = readBack(s.keys, s.out.r1);
